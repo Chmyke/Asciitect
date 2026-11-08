@@ -63,12 +63,13 @@ fn summaries_name_their_values_in_order() {
     );
     assert_eq!(
         FontsText::GlyphsHeading {
+            tab: "Letters".into(),
             count: 95,
             width: 8,
             height: 16
         }
         .to_string(),
-        "Glyphs · 95 · 8×16"
+        "Letters · 95 · 8×16"
     );
 }
 

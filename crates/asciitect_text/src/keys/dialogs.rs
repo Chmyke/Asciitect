@@ -104,6 +104,11 @@ pub enum DialogText {
     FileAlreadyExists,
     // Settings: the row of the language.
     Language,
+    // Settings: the unit the timeline shows and takes the duration of a frame in.
+    FrameDuration,
+    UnitMilliseconds,
+    UnitFps,
+    WhatDurationUnit,
     // Help.
     Shortcuts,
     SearchShortcuts,
@@ -116,6 +121,11 @@ pub enum DialogText {
     Timeline,
     Credits,
     AppVersion { version: String },
+    // What's new: the title of a release and the mark of each of its items.
+    ReleaseTitle { version: String, date: String },
+    ReleaseNew,
+    ReleaseFixed,
+    ReleaseQuiet,
 }
 
 impl Phrase for DialogText {

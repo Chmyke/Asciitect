@@ -41,8 +41,20 @@ fn the_accessible_names_of_the_grid_carry_their_numbers() {
     );
     assert_eq!(TimelineText::Frame { number: 4 }.to_string(), "Frame 4");
     assert_eq!(
-        TimelineText::FrameTip { number: 4, ms: 80 }.to_string(),
+        TimelineText::FrameTip {
+            number: 4,
+            duration: TimelineText::Milliseconds { ms: 80 }.to_string()
+        }
+        .to_string(),
         "Frame 4 \u{b7} 80 ms"
+    );
+    assert_eq!(
+        TimelineText::Rate {
+            value: 8.333,
+            decimals: 2
+        }
+        .to_string(),
+        "8.33"
     );
 }
 
@@ -77,17 +89,5 @@ fn the_group_entries_read_as_the_menu_shows_them() {
     assert_eq!(
         TimelineText::GroupContent { number: 3 }.to_string(),
         "Layer 3 content"
-    );
-}
-
-#[test]
-fn the_preview_names_the_reduction_of_the_pixels() {
-    assert_eq!(
-        TimelineText::PixelsOneToOne.to_string(),
-        "1:1 pixels \u{b7} scroll to inspect"
-    );
-    assert_eq!(
-        TimelineText::PixelsReduced { step: 4 }.to_string(),
-        "1:4 pixels \u{b7} scroll to inspect"
     );
 }

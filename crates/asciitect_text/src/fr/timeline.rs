@@ -29,6 +29,9 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::MovingFrames { count } => format!("Déplacement de {count} images").into(),
         T::DurationOfFrame => "Durée de l'image".into(),
         T::Fps { value, decimals } => format!("{} i/s", rate(*value, *decimals)).into(),
+        T::Rate { value, decimals } => rate(*value, *decimals).into(),
+        T::FpsSuffix => " i/s".into(),
+        T::Milliseconds { ms } => format!("{ms} ms").into(),
         T::FpsBelowHundredth => "< 0.01 i/s".into(),
         T::Frames => "Images".into(),
         T::AddFrame => "Ajouter une image".into(),
@@ -62,7 +65,7 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::SoloLayer => "Afficher seulement ce calque sur le canevas".into(),
         T::UnsoloLayer => "Afficher de nouveau tous les calques sur le canevas".into(),
         T::Frame { number } => format!("Image {number}").into(),
-        T::FrameTip { number, ms } => format!("Image {number} · {ms} ms").into(),
+        T::FrameTip { number, duration } => format!("Image {number} · {duration}").into(),
         T::Layers => "Calques".into(),
         T::AddLayer => "Ajouter un calque".into(),
         T::KeepsOneLayer => "un dessin garde au moins un calque".into(),
@@ -119,12 +122,7 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::DeleteKey => "Supprimer la clé".into(),
         T::CopyKey => "Copier la clé".into(),
         T::PasteKey => "Coller la clé".into(),
-        T::Preview => "Aperçu".into(),
-        T::PixelsOneToOne => "Pixels 1:1 · faites défiler pour examiner".into(),
-        T::PixelsReduced { step } => {
-            format!("Pixels 1:{step} · faites défiler pour examiner").into()
-        }
-        T::AnimationPreview => "Aperçu de l'animation".into(),
+        T::Animate => "Animer".into(),
         T::GestureSelectFrames => "Sélectionner des images à la suite".into(),
         T::GestureSelectFramesHow => "Maj + clic sur un numéro d'image".into(),
         T::GesturePickFrames => "Sélectionner des images éparses".into(),

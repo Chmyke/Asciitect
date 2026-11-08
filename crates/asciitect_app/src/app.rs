@@ -85,6 +85,8 @@ pub struct App {
     pub pilot: crate::work::Pilot,
     /// The rules of the browser's backup copy of the drawing; idle without a browser.
     online_backup: crate::browser::backup::OnlineBackup,
+    /// The program's page was asked for: the end of the frame opens it.
+    opening_website: bool,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -114,6 +116,7 @@ impl Default for App {
             converting: false,
             pilot: crate::work::Pilot::default(),
             online_backup: Default::default(),
+            opening_website: false,
         }
     }
 }
@@ -282,6 +285,9 @@ impl App {
                 }
             }
         }
+        if std::mem::take(&mut self.opening_website) {
+            crate::help_menu::open_website(ui.ctx());
+        }
         self.remember(ui.ctx());
         self.watch_leaving();
     }
@@ -445,9 +451,26 @@ impl App {
                     self.can_save_files(),
                 ));
             }
-            Action::Help => self.dialog = Some(Dialog::help()),
-            Action::Settings => self.dialog = Some(Dialog::Settings),
+            // The "?" button or its key toggles the menu.
+            Action::Help => {
+                self.dialog = match self.dialog {
+                    Some(Dialog::HelpMenu { .. }) => None,
+                    _ => Some(Dialog::HelpMenu {
+                        selected: 0,
+                        fresh: true,
+                    }),
+                }
+            }
+            Action::Settings => self.dialog = Some(self.settings_dialog()),
+            Action::ToggleTimeline => {
+                let open = self.panels.animation.timeline_open();
+                self.panels.animation.set_timeline_open(!open);
+            }
+            Action::Shortcuts => self.dialog = Some(Dialog::help()),
             Action::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
+            Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
+            Action::About => self.dialog = Some(Dialog::About),
+            Action::Website => self.opening_website = true,
             Action::ScreenPicker => self.panels.colors.screen.request(),
             Action::ColorToGlyph => self
                 .panels
@@ -567,6 +590,11 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::ToggleTimeline
+            | Action::Shortcuts
+            | Action::WhatsNew
+            | Action::Website
+            | Action::About
             | Action::ScreenPicker
             | Action::ColorToGlyph
             | Action::ColorToBackground
@@ -690,19 +718,31 @@ impl App {
         }
     }
 
+    /// The Settings panel, showing the choices as they are now.
+    fn settings_dialog(&self) -> Dialog {
+        Dialog::Settings {
+            unit: self.panels.animation.duration_unit,
+        }
+    }
+
     /// Acts on what was chosen in a dialog.
     fn answer(&mut self, answer: Answer) {
         match answer {
             Answer::Cancel => {}
             Answer::ShowHelp => self.dialog = Some(Dialog::help()),
             Answer::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
+            Answer::Perform(action) => self.perform(action),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());
                 if let Some(browser) = &self.browser {
                     browser.speak(lang.code());
                 }
-                self.dialog = Some(Dialog::Settings);
+                self.dialog = Some(self.settings_dialog());
+            }
+            Answer::DurationUnit(unit) => {
+                self.panels.animation.duration_unit = unit;
+                self.dialog = Some(self.settings_dialog());
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),
@@ -1037,6 +1077,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+        // A page opens addresses itself; the desktop hands them to the system.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::help_menu::follow(ui.ctx());
     }
 }
 

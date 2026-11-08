@@ -109,7 +109,9 @@ pub enum FontsText {
     GlyphName {
         label: String,
     },
+    /// The heading of the sheet: the tab shown, how many glyphs it holds, the size of a cell.
     GlyphsHeading {
+        tab: String,
         count: usize,
         width: u32,
         height: u32,
@@ -123,6 +125,11 @@ pub enum FontsText {
     TabRecent,
     /// Why the Recent tab is greyed.
     TabRecentNone,
+    /// The tooltip of a tab, whose button shows a glyph only: its name and how many it holds.
+    TabTip {
+        name: String,
+        count: usize,
+    },
     TabLetters,
     TabDigits,
     TabPunctuation,

@@ -1,5 +1,48 @@
 [
   {
+    "version": "0.1.20",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.",
+        "fr": "Les catégories de glyphes tiennent sur une seule ligne : chaque onglet montre un glyphe de sa famille dans votre propre police, et son nom s'affiche au survol."
+      },
+      {
+        "tag": "new",
+        "en": "The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.",
+        "fr": "La timeline arrête de tout dire trois fois : choisissez millisecondes ou images par seconde dans les réglages, et une image n'affiche sa durée que là où elle change."
+      }
+    ]
+  },
+  {
+    "version": "0.1.19",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.",
+        "fr": "Quand vous n'animez pas, la timeline se replie sur vos calques et le dessin récupère la place ; Animer (ou A) la rouvre, et une deuxième image suffit aussi."
+      },
+      {
+        "tag": "new",
+        "en": "The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.",
+        "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages du calque, les effets et les filtres rangés dans une section à son pied."
+      }
+    ]
+  },
+  {
+    "version": "0.1.18",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
+        "fr": "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes."
+      }
+    ]
+  },
+  {
     "version": "0.1.17",
     "date": "2026-11-08",
     "items": [

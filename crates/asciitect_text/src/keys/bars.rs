@@ -37,10 +37,7 @@ pub enum BarText {
     Grid,
     Transparency,
     // The right panel.
-    Typographer,
-    Animation,
-    WhatTypographer,
-    WhatAnimation,
+    Fonts,
     WhatApplyPaste,
     WhatCancelPaste,
     // The drawing.

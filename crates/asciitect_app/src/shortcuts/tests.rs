@@ -152,10 +152,9 @@ fn redo_has_two_keys() {
         [ctrl(Key::Y), ctrl_shift(Key::Z)]
     );
     assert_eq!(Action::Redo.keys(), Action::Redo.default_keys());
-    assert_eq!(
-        Action::Help.default_keys(),
-        [plain(Key::F1), character('?')]
-    );
+    assert_eq!(Action::Help.default_keys(), [plain(Key::F1), None]);
+    assert_eq!(Action::Shortcuts.default_keys(), [character('?'), None]);
+    assert_eq!(Action::ToggleTimeline.default_keys(), [plain(Key::A), None]);
     assert_eq!(
         Action::ZoomIn.default_keys(),
         [plain(Key::Equals), character('+')]
@@ -298,10 +297,7 @@ fn a_changed_key_is_acted_on_shown_and_taken_back_from_the_browser() {
     assert_eq!(assign(Action::Help, 0, f9), Ok(()));
     assert_eq!(resolve(Key::F9, Modifiers::NONE), Some(Action::Help));
     assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
-    assert_eq!(
-        Action::Help.tip(),
-        "Shortcuts and credits: every key and the credits (F9)"
-    );
+    assert_eq!(Action::Help.tip(), "Help: opens the help menu (F9)");
     assert!(belongs_to_page(Key::F9, Modifiers::NONE, false));
     assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
     // A key another action has is refused; none at all is allowed.
@@ -314,15 +310,13 @@ fn a_changed_key_is_acted_on_shown_and_taken_back_from_the_browser() {
         })
     );
     assert_eq!(assign(Action::Help, 0, None), Ok(()));
-    // The tooltip tells the first key there is: the second one now.
+    assert_eq!(Action::Help.tip(), "Help: opens the help menu");
+    // The tooltip tells the first key there is: the second one when the first is gone.
+    assert_eq!(assign(Action::Shortcuts, 1, plain(Key::F8)), Ok(()));
+    assert_eq!(assign(Action::Shortcuts, 0, None), Ok(()));
     assert_eq!(
-        Action::Help.tip(),
-        "Shortcuts and credits: every key and the credits (?)"
-    );
-    assert_eq!(assign(Action::Help, 1, None), Ok(()));
-    assert_eq!(
-        Action::Help.tip(),
-        "Shortcuts and credits: every key and the credits"
+        Action::Shortcuts.tip(),
+        "Keyboard shortcuts: lists every key and every mouse gesture (F8)"
     );
     reset_bindings();
     assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
@@ -573,10 +567,7 @@ fn on_a_mac_the_command_key_is_called_cmd() {
         "Pencil: paints the brush cell by cell (B)",
         "no Ctrl to rename"
     );
-    assert_eq!(
-        mac.tip(Action::Help),
-        "Shortcuts and credits: every key and the credits (F1)"
-    );
+    assert_eq!(mac.tip(Action::Help), "Help: opens the help menu (F1)");
     let page = Keyboard {
         browser: true,
         mac: true,
@@ -636,7 +627,7 @@ fn the_brackets_shrink_and_grow_the_brush_by_their_character() {
     assert_eq!(Keyboard::DESKTOP.typed("+"), Some(Action::ZoomIn));
     assert_eq!(Keyboard::DESKTOP.typed("<"), Some(Action::PreviousColor));
     assert_eq!(Keyboard::DESKTOP.typed(","), Some(Action::PreviousFrame));
-    assert_eq!(Keyboard::DESKTOP.typed("?"), Some(Action::Help));
+    assert_eq!(Keyboard::DESKTOP.typed("?"), Some(Action::Shortcuts));
     // A sign nobody holds, a letter, and a longer text are none.
     assert_eq!(Keyboard::DESKTOP.typed("#"), None);
     assert_eq!(Keyboard::DESKTOP.typed("b"), None);

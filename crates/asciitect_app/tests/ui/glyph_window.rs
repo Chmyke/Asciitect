@@ -5,6 +5,7 @@ use crate::common::*;
 use asciitect_app::glyphs::Tab;
 use asciitect_core::{GlyphCategory, GlyphId};
 use asciitect_text::{CommonText, FontsText, Phrase, ToolText};
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2};
 use egui_kittest::Node;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -187,9 +188,6 @@ fn the_window_and_the_panel_each_remember_their_own_tab() {
 #[test]
 fn a_double_click_opens_the_glyph_in_the_editor_and_closes_the_window() {
     let mut window = window();
-    window.state_mut().panels.animation.active_tab = true;
-    window.run();
-    // The Animation tab hides the Typographer panel: the window is by the button all the same.
     open(&mut window);
     in_window(&window, "Letters").click();
     window.run();
@@ -199,7 +197,6 @@ fn a_double_click_opens_the_glyph_in_the_editor_and_closes_the_window() {
         window.state().editor.session.brush.glyph,
         Some(GlyphId('B' as u32))
     );
-    assert!(!window.state().panels.animation.active_tab, "Typographer");
     assert!(!is_open(&window));
 }
 
@@ -348,4 +345,57 @@ fn while_the_window_is_open_the_button_is_outlined_in_blue() {
     window.run();
     send(&mut window, [Event::PointerGone]);
     assert!(!outlined(&window));
+}
+
+/// A font with a glyph in every category, the last one drawn by hand (it has no character).
+fn every_category() -> asciitect_core::Font {
+    let mut font = asciitect_core::Font::new(8, 16).unwrap();
+    for ch in ['A', '1', '?', '+', '→', '┼', '█', '●', '⠿', '☃'] {
+        font.push(Some(ch), vec![true; 128]).unwrap();
+    }
+    font.push(None, vec![true; 128]).unwrap();
+    font
+}
+
+#[test]
+fn the_tabs_of_a_font_with_every_category_take_one_row() {
+    let min = asciitect_app::layout::MIN_WINDOW;
+    for size in [USUAL_SIZE, eframe::egui::vec2(min[0], min[1])] {
+        let mut app = asciitect_app::App::new();
+        app.editor = asciitect_app::editor::Editor::new(
+            asciitect_core::Document::new(16, 8, every_category()).unwrap(),
+        );
+        let window = window_sized(app, size);
+        let mut tabs: Vec<_> = window
+            .query_all_by_role(Role::Tab)
+            .map(|node| node.rect())
+            .collect();
+        assert_eq!(tabs.len(), TAB_NAMES.len(), "every tab, at {size:?}");
+        tabs.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let top = tabs[0].top();
+        for pair in tabs.windows(2) {
+            assert!((pair[1].top() - top).abs() < 0.5, "one row at {size:?}");
+            assert!(pair[0].right() <= pair[1].left(), "apart at {size:?}");
+        }
+        assert!(tabs.last().unwrap().right() <= size.x, "inside the window");
+    }
+}
+
+#[test]
+fn the_heading_names_the_tab_shown_and_counts_its_glyphs() {
+    let mut window = window();
+    glyph_tab(&mut window, "Digits");
+    let font = window.state().editor.session.doc().font.clone();
+    let digits = asciitect_core::categories(&font)
+        .into_iter()
+        .find(|(kind, _)| *kind == GlyphCategory::Digits)
+        .map_or(0, |(_, ids)| ids.len());
+    let heading = FontsText::GlyphsHeading {
+        tab: "Digits".into(),
+        count: digits,
+        width: font.cell_w(),
+        height: font.cell_h(),
+    }
+    .show();
+    assert!(window.query_by_label(&heading).is_some(), "{heading}");
 }

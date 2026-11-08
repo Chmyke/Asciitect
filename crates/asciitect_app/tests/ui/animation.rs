@@ -1,13 +1,39 @@
 use crate::common::*;
-use asciitect_app::{App, layout::MIN_WINDOW, shortcuts::Action};
+use asciitect_app::animation::DurationUnit;
+use asciitect_app::shortcuts::Action;
+use asciitect_app::{App, layout::MIN_WINDOW};
 use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
     TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
+
+// The tests of this file work the timeline: their windows open it, as the Animate button does.
+// A drawing of one frame shows it folded to the layers (`drawing_mode`).
+
+/// The window at its usual size on a blank 16 x 8 document, its timeline open.
+fn window() -> Window {
+    opened(crate::common::window())
+}
+
+/// The window showing `app`, its timeline open.
+fn window_of(app: App) -> Window {
+    opened(crate::common::window_of(app))
+}
+
+/// The window at `size` showing `app`, its timeline open.
+fn window_sized(app: App, size: eframe::egui::Vec2) -> Window {
+    opened(crate::common::window_sized(app, size))
+}
+
+fn opened(mut w: Window) -> Window {
+    w.state_mut().panels.animation.set_timeline_open(true);
+    w.run();
+    w
+}
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -29,19 +55,6 @@ fn timeline_builds_independent_poses_and_layers_with_undo() {
     w.state_mut().editor.session.undo();
     w.run();
     assert_eq!(w.state().editor.session.doc().layers().len(), 2);
-}
-
-#[test]
-fn animation_and_typographer_share_the_right_panel() {
-    let mut w = window();
-    assert!(w.query_by_label("Glyph pixels").is_some());
-    w.get_by_label("Animation").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_none());
-    assert!(w.query_by_label("Animation preview").is_some());
-    w.get_by_label("Typographer").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_some());
 }
 
 #[test]
@@ -440,7 +453,6 @@ fn the_bar_of_the_timeline_stands_on_one_center_line() {
         (Role::Button, "Next frame"),
         (Role::Button, "Onion skin"),
         (Role::SpinButton, "100 ms"),
-        (Role::Label, "10 fps"),
         (Role::Button, "Move frame right"),
     ] {
         let y = middle(role, text);
@@ -516,7 +528,11 @@ fn a_new_duration_applies_to_every_selected_frame() {
         doc.frames().iter().map(|f| f.duration_ms).collect()
     };
     assert_eq!(durations(&w), [100, 250, 250, 100]);
-    assert!(w.query_by_label("4 fps").is_some());
+    assert!(w.query_by_value("250 ms").is_some());
+    assert!(
+        w.query_by_label("4 fps").is_none(),
+        "one unit: no rate beside the milliseconds"
+    );
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(durations(&w), [100; 4], "one undo for the group");
@@ -769,22 +785,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
-}
-
-#[test]
-fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
-    // 600 cells of 8 pixels: 4800 pixels wide, more than this screen's textures hold.
-    let mut app = App::new();
-    app.editor = asciitect_app::editor::Editor::blank(600, 10).unwrap();
-    let mut w = window_of(app);
-    w.input_mut().max_texture_side = Some(4096);
-    press(&mut w, "Animation");
-    assert!(w.query_by_label("Animation preview").is_some());
-    assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
-    let notes = w
-        .query_all_by_label(&ToolText::CannotDisplay.show())
-        .count();
-    assert_eq!(notes, 0);
 }
 
 #[test]
@@ -1079,7 +1079,7 @@ fn a_drop_outside_the_grid_changes_nothing() {
 fn the_help_lists_the_timeline_gestures() {
     let mut w = window();
     w.state_mut()
-        .perform(asciitect_app::shortcuts::Action::Help);
+        .perform(asciitect_app::shortcuts::Action::Shortcuts);
     w.run();
     // The gestures are on the page behind the Mouse button.
     w.get_by_role_and_label(Role::Button, "Mouse").click();
@@ -2076,4 +2076,38 @@ fn dragging_frames_apart_brings_them_side_by_side() {
         [100, 200, 300, 400, 500, 600],
         "one undo step"
     );
+}
+
+#[test]
+fn the_settings_choose_the_unit_durations_are_shown_and_typed_in() {
+    let mut w = window();
+    // A second frame opens the timeline and its duration field.
+    w.state_mut().editor.session.insert_frame(false).unwrap();
+    w.run();
+    w.state_mut().perform(Action::Settings);
+    w.run();
+    w.get_by_label(&DialogText::UnitFps.show()).click();
+    w.run();
+    assert_eq!(
+        w.state().panels.animation.duration_unit,
+        DurationUnit::FramesPerSecond
+    );
+    assert!(
+        w.query_by_label(&DialogText::UnitMilliseconds.show())
+            .is_some(),
+        "the Settings panel stays open"
+    );
+    w.key_press(Key::Escape);
+    w.run();
+    assert!(w.query_by_value("100 ms").is_none());
+    w.get_by_value("10 fps").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("12".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let session = &w.state().editor.session;
+    let ms = session.doc().frames()[session.frame()].duration_ms;
+    assert_eq!(ms, 83, "12 frames a second");
+    assert!(w.query_by_value("12 fps").is_some());
 }

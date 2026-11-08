@@ -27,6 +27,7 @@ pub mod glyph_bubble;
 pub mod glyph_editor;
 pub mod glyph_window;
 pub mod glyphs;
+pub mod help_menu;
 pub mod icon;
 pub mod icons;
 pub mod key_cursor;

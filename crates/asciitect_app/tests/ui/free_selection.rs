@@ -252,7 +252,7 @@ fn the_tooltip_names_the_variant_then_the_two_others() {
 #[test]
 fn the_shortcuts_window_lists_the_three_variants_and_finds_them() {
     let mut window = window();
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
     for (name, key) in [
         ("Rectangle selection", "M"),
@@ -568,7 +568,7 @@ fn the_help_tells_the_shift_and_alt_gestures_of_the_selection() {
         ("Remove from the selection", "Alt + drag with Select"),
     ] {
         let mut window = window();
-        window.state_mut().perform(Action::Help);
+        window.state_mut().perform(Action::Shortcuts);
         window.run();
         // The gestures are on the page behind the Mouse button.
         window.get_by_role_and_label(Role::Button, "Mouse").click();

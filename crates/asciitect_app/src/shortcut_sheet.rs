@@ -43,7 +43,6 @@ const CAP_BORDER: f32 = 1.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Customize,
-    Credits,
     Mouse,
     Close,
 }
@@ -235,7 +234,7 @@ fn short(action: Action) -> Option<ShortcutText> {
         Action::FlipHorizontal => Some(ShortcutText::ShortFlipHorizontal),
         Action::FlipVertical => Some(ShortcutText::ShortFlipVertical),
         Action::ToggleReference => Some(ShortcutText::ShortToggleReference),
-        Action::Help => Some(ShortcutText::ShortHelp),
+        Action::Shortcuts => Some(ShortcutText::ShortShortcuts),
         Action::CustomizeShortcuts => Some(ShortcutText::ShortCustomizeShortcuts),
         _ => None,
     }
@@ -319,10 +318,14 @@ fn row_of(keys: Keyboard, actions: Vec<Action>, series: Option<Series>) -> Row {
 }
 
 /// The lines of one group of actions: the actions that exist here, in the order of the table,
-/// the sibling ones sharing a line.
+/// the sibling ones sharing a line. An entry of the help menu with no key is not listed: the
+/// menu is where it is reached, and it joins the sheet the day it is given a key.
 pub fn rows(keys: Keyboard, group: Group) -> Vec<Row> {
     keys.actions()
         .filter(|action| action.group() == group)
+        .filter(|action| {
+            !(crate::help_menu::ENTRIES.contains(action) && keys.first_key(*action).is_none())
+        })
         .filter_map(|action| match Series::of(action) {
             Some(series) if series.members()[0] != action => None,
             Some(series) => Some(row_of(keys, series.members().to_vec(), Some(series))),
@@ -619,11 +622,6 @@ fn title(ui: &mut Ui, query: &mut String, fresh: &mut bool) -> Option<Request> {
             .clicked()
         {
             request = Some(Request::Mouse);
-        }
-        let credits = DialogText::Credits.show();
-        let tip = crate::shortcuts::tip(&credits, &ShortcutText::SheetWhatCredits.show(), None);
-        if ui.button(credits.as_ref()).on_hover_text(tip).clicked() {
-            request = Some(Request::Credits);
         }
         let customize = ShortcutText::SheetCustomize.show();
         let tip = crate::shortcuts::tip(

@@ -30,7 +30,8 @@ mod keys;
 /// switches, the eye, the padlock and the solo, each `TOGGLE_SIZE` wide with 2 between.
 const NAMES_WIDTH: f32 = 240.0 + TOGGLE_SIZE + 2.0;
 
-/// Height of the row of frame numbers, each over its duration.
+/// Height of the row of frame numbers, each over its duration when it starts a run of frames
+/// of one duration. The row keeps its height either way: a new duration moves nothing.
 const HEADER_HEIGHT: f32 = 40.0;
 
 /// Height of the row of a layer.
@@ -302,7 +303,12 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
         panel.grid.unfold(layer);
     }
     let session = &editor.session;
-    let frames = session.doc().frames().len();
+    // Folded, the grid is its column of layers: no frame has a column.
+    let frames = if panel.timeline_open() {
+        session.doc().frames().len()
+    } else {
+        0
+    };
     let layers = session.doc().layers().len();
     panel.grid.unfolded.retain(|&layer| layer < layers);
     let lines = lines(session.doc(), &panel.grid.unfolded);
@@ -980,6 +986,14 @@ fn name_field(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, rect
     commit_rename(editor, panel);
 }
 
+/// Whether frame `f` shows its duration under its number: the first frame does, then each one
+/// whose duration differs from the frame before it. A steady animation shows one number.
+fn starts_run(frames: &[asciitect_core::Frame], f: usize) -> bool {
+    f == 0
+        || frames.get(f - 1).map(|before| before.duration_ms)
+            != frames.get(f).map(|frame| frame.duration_ms)
+}
+
 fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     let picked = picked(editor, &panel.selection);
     let strip = Rect::from_min_size(place.view().min, vec2(place.view().width(), HEADER_HEIGHT));
@@ -988,7 +1002,9 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         let rect = place.header(f);
         let session = &editor.session;
         let current = session.frame() == f;
-        let ms = session.doc().frames()[f].duration_ms;
+        let frames = session.doc().frames();
+        let ms = frames[f].duration_ms;
+        let unit = panel.duration_unit;
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         if current {
             painter.rect_filled(rect, 0.0, CURRENT_HEADER);
@@ -1009,13 +1025,15 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             TextStyle::Body.resolve(ui.style()),
             if current { theme::BLUE } else { theme::TEXT },
         );
-        painter.text(
-            egui::pos2(rect.center().x, rect.top() + 30.0),
-            Align2::CENTER_CENTER,
-            ms.to_string(),
-            TextStyle::Small.resolve(ui.style()),
-            theme::DIM,
-        );
+        if starts_run(frames, f) {
+            painter.text(
+                egui::pos2(rect.center().x, rect.top() + 30.0),
+                Align2::CENTER_CENTER,
+                super::transport::duration_number(ms, unit),
+                TextStyle::Small.resolve(ui.style()),
+                theme::DIM,
+            );
+        }
         let number = f + 1;
         let name = TimelineText::Frame { number }.to_string();
         let response = ui.interact(
@@ -1034,7 +1052,8 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         if response.hovered() {
             hover_outline(ui, rect);
         }
-        let response = response.on_hover_text(TimelineText::FrameTip { number, ms }.show());
+        let duration = super::transport::duration_text(ms, unit);
+        let response = response.on_hover_text(TimelineText::FrameTip { number, duration }.show());
         if response.clicked() {
             panel.playback.stop();
             commit_rename(editor, panel);
@@ -1134,6 +1153,18 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                     commands::act(editor, panel, action, ui.input(|i| i.time));
                 }
             }
+            // At the end of the corner, in the same place whether the timeline is open or not.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = panel.timeline_open();
+                let action = Action::ToggleTimeline;
+                let tip = keyboard.tip_as(action, &action.label(), &action.what());
+                let animate = ui
+                    .add(egui::Button::selectable(open, TimelineText::Animate.show()))
+                    .on_hover_text(tip);
+                if animate.clicked() {
+                    panel.set_timeline_open(!open);
+                }
+            });
         },
     );
 }
@@ -1515,9 +1546,19 @@ fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to:
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, dimmed, frame_landing, lines};
-    use asciitect_core::{Document, Font, Group, Property, TrackId};
+    use super::{Line, dimmed, frame_landing, lines, starts_run};
+    use asciitect_core::{Document, Font, Frame, Group, Property, TrackId};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_duration_shows_where_a_run_of_one_duration_starts() {
+        let frames: Vec<Frame> = [120, 120, 400, 400, 120]
+            .into_iter()
+            .map(|duration_ms| Frame { duration_ms })
+            .collect();
+        let shown: Vec<bool> = (0..frames.len()).map(|f| starts_run(&frames, f)).collect();
+        assert_eq!(shown, [true, false, true, false, true]);
+    }
 
     fn two() -> Document {
         let mut doc = Document::new(2, 2, Font::new(1, 1).unwrap()).unwrap();

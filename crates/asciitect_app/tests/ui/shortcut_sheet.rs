@@ -1,6 +1,6 @@
-//! The shortcuts window (F1) as a sheet of four columns: every offered action once, with the
+//! The shortcuts window (?) as a sheet of four columns: every offered action once, with the
 //! live keys, at the smallest window in both languages, with a search that dims and moves
-//! nothing, and the credits behind their button.
+//! nothing, and the mouse gestures behind their button.
 
 use crate::common::*;
 use asciitect_app::dialogs::Dialog;
@@ -13,7 +13,7 @@ use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 fn open_sheet(window: &mut Window) {
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
 }
 
@@ -39,10 +39,30 @@ fn the_sheet_shows_every_offered_action_once() {
         shown.sort_by_key(|action| action.id());
         shown.dedup();
         assert_eq!(shown.len(), before, "no action twice: {keys:?}");
-        let mut offered: Vec<Action> = keys.actions().collect();
+        // The entries of the help menu that have no key are reached through the menu.
+        let mut offered: Vec<Action> = keys
+            .actions()
+            .filter(|action| {
+                !(asciitect_app::help_menu::ENTRIES.contains(action)
+                    && keys.first_key(*action).is_none())
+            })
+            .collect();
         offered.sort_by_key(|action| action.id());
         assert_eq!(shown, offered, "every offered action: {keys:?}");
     }
+}
+
+#[test]
+fn a_menu_entry_given_a_key_joins_the_sheet() {
+    let listed = || {
+        all_rows(Keyboard::DESKTOP)
+            .iter()
+            .any(|row| row.actions.contains(&Action::About))
+    };
+    assert!(!listed(), "no key, no line");
+    assert_eq!(assign(Action::About, 0, Some(digits_rebound())), Ok(()));
+    assert!(listed(), "a key, a line");
+    reset_bindings();
 }
 
 /// How many labels say `text`, in the whole window.
@@ -158,7 +178,7 @@ fn the_sheet_fits_at_the_smallest_window_without_scrolling() {
             }
             for node in window.query_all(By::new().role(Role::Button)) {
                 let name = node.accesskit_node().label().unwrap_or_default();
-                if ["Close", "Credits", "Crédits"].contains(&name.as_str()) {
+                if ["Close", "Mouse", "Souris"].contains(&name.as_str()) {
                     assert!(screen.contains_rect(node.rect()), "{lang:?}: {name}");
                 }
             }
@@ -211,7 +231,7 @@ fn search_dims_without_moving() {
 }
 
 #[test]
-fn credits_button_shows_the_credits() {
+fn the_credits_and_the_version_live_in_about_not_on_the_sheet() {
     let mut window = window();
     open_sheet(&mut window);
     assert!(
@@ -220,14 +240,17 @@ fn credits_button_shows_the_credits() {
             .is_none(),
         "the sheet has no version"
     );
-    window
-        .get_by_role_and_label(Role::Button, "Credits")
-        .click();
+    assert!(
+        window
+            .query_by_role_and_label(Role::Button, "Credits")
+            .is_none(),
+        "and no Credits button"
+    );
+    window.get_by_role_and_label(Role::Button, "Mouse").click();
     window.run();
-    window.get_by_label_contains(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
     window.get_by_role_and_label(Role::Button, "Back").click();
     window.run();
-    window.get_by_role_and_label(Role::Button, "Credits");
+    window.get_by_role_and_label(Role::Button, "Mouse");
 }
 
 #[test]
@@ -266,22 +289,6 @@ fn a_gesture_is_found_by_the_search_on_the_mouse_page() {
     window.get_by_role_and_label(Role::Label, "Rename a layer");
     for what in gesture_keys() {
         window.get_by_role_and_label(Role::Label, &what);
-    }
-}
-
-#[test]
-fn the_credits_page_holds_no_gesture() {
-    let mut window = window();
-    open_sheet(&mut window);
-    window
-        .get_by_role_and_label(Role::Button, "Credits")
-        .click();
-    window.run();
-    for what in gesture_keys() {
-        assert!(
-            window.query_by_role_and_label(Role::Label, &what).is_none(),
-            "{what}"
-        );
     }
 }
 

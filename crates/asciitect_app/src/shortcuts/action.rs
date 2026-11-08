@@ -133,6 +133,8 @@ pub enum Action {
     LayerAbove,
     LayerBelow,
     OnionSkin,
+    /// Opens the timeline, or folds it to the layers.
+    ToggleTimeline,
     New,
     Open,
     Save,
@@ -149,13 +151,19 @@ pub enum Action {
     ReferencePanel,
     Fonts,
     Filters,
+    /// Opens the help menu.
     Help,
     Settings,
+    // The entries of the help menu: each one an action, so a key can reach it directly.
+    Shortcuts,
+    WhatsNew,
+    Website,
+    About,
     CustomizeShortcuts,
 }
 
 impl Action {
-    pub const ALL: [Action; 101] = [
+    pub const ALL: [Action; 106] = [
         Self::Pencil,
         Self::Eraser,
         Self::Rect,
@@ -238,6 +246,7 @@ impl Action {
         Self::LayerAbove,
         Self::LayerBelow,
         Self::OnionSkin,
+        Self::ToggleTimeline,
         Self::New,
         Self::Open,
         Self::Save,
@@ -256,6 +265,10 @@ impl Action {
         Self::Filters,
         Self::Help,
         Self::Settings,
+        Self::Shortcuts,
+        Self::WhatsNew,
+        Self::Website,
+        Self::About,
         Self::CustomizeShortcuts,
     ];
 
@@ -389,7 +402,12 @@ impl Action {
             Self::Filters => "filters",                        // text-ok
             Self::Help => "help",                              // text-ok
             Self::Settings => "settings",                      // text-ok
+            Self::Shortcuts => "shortcuts",                    // text-ok
+            Self::WhatsNew => "whats-new",                     // text-ok
+            Self::Website => "website",                        // text-ok
+            Self::About => "about",                            // text-ok
             Self::CustomizeShortcuts => "customize-shortcuts", // text-ok
+            Self::ToggleTimeline => "toggle-timeline",         // text-ok
         }
     }
 
@@ -482,7 +500,8 @@ impl Action {
             | Self::MoveLayerDown
             | Self::LayerAbove
             | Self::LayerBelow
-            | Self::OnionSkin => Group::Animation,
+            | Self::OnionSkin
+            | Self::ToggleTimeline => Group::Animation,
             Self::New
             | Self::Open
             | Self::Save
@@ -501,6 +520,10 @@ impl Action {
             | Self::Filters
             | Self::Help
             | Self::Settings
+            | Self::Shortcuts
+            | Self::WhatsNew
+            | Self::Website
+            | Self::About
             | Self::CustomizeShortcuts => Group::View,
         }
     }
@@ -670,7 +693,12 @@ impl Action {
             Self::Filters => ShortcutText::ActionFilters,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::Shortcuts => ShortcutText::ActionShortcuts,
+            Self::WhatsNew => ShortcutText::ActionWhatsNew,
+            Self::Website => ShortcutText::ActionWebsite,
+            Self::About => ShortcutText::ActionAbout,
             Self::CustomizeShortcuts => ShortcutText::ActionCustomizeShortcuts,
+            Self::ToggleTimeline => ShortcutText::ActionToggleTimeline,
         };
         name.to_string()
     }
@@ -778,7 +806,12 @@ impl Action {
             Self::Filters => ShortcutText::WhatFilters,
             Self::Help => ShortcutText::WhatHelp,
             Self::Settings => ShortcutText::WhatSettings,
+            Self::Shortcuts => ShortcutText::WhatShortcuts,
+            Self::WhatsNew => ShortcutText::WhatWhatsNew,
+            Self::Website => ShortcutText::WhatWebsite,
+            Self::About => ShortcutText::WhatAbout,
             Self::CustomizeShortcuts => ShortcutText::WhatCustomizeShortcuts,
+            Self::ToggleTimeline => ShortcutText::WhatToggleTimeline,
         }
         .to_string()
     }
@@ -884,9 +917,12 @@ impl Action {
             Self::ReferencePanel => [shift(Key::I), None],
             Self::Fonts => [ctrl(Key::T), None],
             Self::Filters => [shift(Key::F), None],
-            Self::Help => [plain(Key::F1), character('?')],
+            Self::Help => [plain(Key::F1), None],
             Self::Settings => [ctrl(Key::Comma), None],
+            Self::Shortcuts => [character('?'), None],
+            Self::WhatsNew | Self::Website | Self::About => [None, None],
             Self::CustomizeShortcuts => [None, None],
+            Self::ToggleTimeline => [plain(Key::A), None],
         }
     }
     /// The keys of the action in the table in force (see `assign`).

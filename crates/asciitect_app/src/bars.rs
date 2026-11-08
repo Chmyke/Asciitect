@@ -109,7 +109,7 @@ const FILES: [(Icon, Action); 4] = [
     (Icon::Export, Action::Export),
 ];
 
-/// Files, undo and redo, the reference image and the size, then the settings on the right. The
+/// Files, undo and redo, the reference image and the size, then the settings and the help on the right. The
 /// document name is the window's title (the tab's in a page), with its unsaved mark. Returns the
 /// clicked action.
 pub fn top(
@@ -140,9 +140,21 @@ pub fn top(
         reference.button(ui);
         ui.separator();
         size_bar::show(ui, editor, panel);
+        // Right to left: the help menu's button is the rightmost, the settings before it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if action_button(ui, Icon::Settings, Action::Settings, false, true) {
-                clicked = Some(Action::Settings);
+            for (icon, action) in [
+                (Icon::Help, Action::Help),
+                (Icon::Settings, Action::Settings),
+            ] {
+                let tip = Keyboard::of(ui.ctx()).tip(action);
+                let response =
+                    icons::button_sized(ui, icon, BUTTON_SIDE, &action.label(), &tip, false, true);
+                if action == Action::Help {
+                    crate::help_menu::remember_anchor(ui.ctx(), response.rect);
+                }
+                if response.clicked() {
+                    clicked = Some(action);
+                }
             }
         });
     });

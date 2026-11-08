@@ -157,17 +157,22 @@ autre groupe est actif, choisit l'outil de tête.
 Fin : première, dernière image** ; **Maj+Espace : lecture, pause** ; **N : nouvelle image** (comme
 le bouton de la timeline) ; **Maj+N : nouveau calque** ; **Maj+O : pelure d'oignon** ;
 **Page préc., Page suiv. : calque au-dessus, en dessous**. La touche **A** (mode dessin ou
-animation) arrive avec le chantier 12a, qui ajoute son action à la table : ce lot ne la crée pas.
+animation) est livrée par le chantier 12a : l'action ToggleTimeline (groupe Animation, id
+`toggle-timeline`) garde sa touche par défaut A, comme sur `main`.
 
 **File and edit** : Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maj+S, Ctrl+E, Ctrl+Z, Ctrl+Y et **Ctrl+Maj+Z**
 (deuxième touche de Refaire). Couper, copier, coller sont dans Selection seulement.
 
 **View** : `=` et `-` zoom (**deuxième touche : `+` et `-` du pavé numérique**, car sur AZERTY
 `-` est sur la touche 6, prise par la couleur 6), F ajuster, **Maj+G grille** (et non `#` comme
-sur la planche : sur QWERTY, `#` est Maj+3, pris par le fond 3), H référence, F1 raccourcis, **`?`
-raccourcis** (deuxième touche), **Ctrl+, réglages** (l'action Settings existe sans touche).
-Quand le chantier 14 sera livré, F1 ouvrira le menu d'aide et `?` restera sur les raccourcis :
-c'est à ce lot-là de déplacer F1.
+sur la planche : sur QWERTY, `#` est Maj+3, pris par le fond 3), H référence, **F1 ouvre le menu
+d'aide** (action Help, chantier 14, livré), **`?` ouvre la fenêtre des raccourcis** (action
+Shortcuts, l'entrée « Keyboard shortcuts » du menu, qui reprend l'ancienne action Help de cette
+branche : une seule action), **Ctrl+, réglages**. Les entrées « What's new », « Website » et
+« About » du menu sont des actions sans touche par défaut ; tant qu'elles n'ont pas de touche,
+la fenêtre des raccourcis ne les liste pas (le menu est leur place), et elles y entrent dès
+qu'on leur en donne une. Le menu est entièrement navigable au clavier (règle des menus) : F1
+l'ouvre, les flèches s'y déplacent, Entrée choisit, Échap ou F1 de nouveau le ferme.
 
 **Customize shortcuts** : nouvelle action, sans touche par défaut, qui ouvre l'éditeur.
 
@@ -246,11 +251,12 @@ D'après `editor.png`. Fenêtre de taille fixe (`widgets::steady_modal`), qui ti
 
 ## 9. La fenêtre des raccourcis
 
-D'après `sheet.png`. Elle remplace le contenu actuel de F1.
+D'après `sheet.png`. Elle s'ouvre par `?` ou par l'entrée « Keyboard shortcuts » du menu d'aide
+(F1).
 
 - Titre « Shortcuts », phrase « Every key can be changed. », boutons « Customize… » et
-  « Credits » (les crédits et la version de la fenêtre actuelle y passent, puis iront dans
-  « À propos » avec le chantier 14), ✕.
+  « Mouse » (la page des gestes de la souris et de la timeline), ✕. Pas de bouton « Credits » :
+  les crédits et la version sont dans « About » du menu d'aide.
 - **Quatre colonnes**, tout visible d'un coup sans défiler à 880 × 560, en anglais comme en
   français : sections et ordre de la planche. Chaque ligne : icône de l'action (si elle en a
   une), touche(s) dans des cases de clavier, nom. Elle montre les touches **actuelles** de
@@ -322,6 +328,6 @@ façon dont la vue suit le curseur ; découpage du code (par ex. `shortcuts.rs` 
 
 ## 14. Hors lot
 
-Le menu d'aide et F1 qui l'ouvre (chantier 14) ; la touche A du mode dessin (chantier 12a) ; les
+Les entrées à venir du menu d'aide (Reddit, bugs, tutoriels) ; les
 jeux gauche et droit (chantier 13) ; touches à deux temps (« chords ») ; Alt ; profils de
 raccourcis (« comme Aseprite », « comme Photoshop »).

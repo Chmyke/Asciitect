@@ -95,6 +95,10 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::FileAlreadyExists => "A file with this name already exists in this folder.".into(),
         D::Shortcuts => "Shortcuts".into(),
         D::Language => "Language".into(),
+        D::FrameDuration => "Frame duration".into(),
+        D::UnitMilliseconds => "Milliseconds".into(),
+        D::UnitFps => "Frames per second".into(),
+        D::WhatDurationUnit => "the unit the timeline shows and takes the duration of a frame in".into(),
         D::SearchShortcuts => "Search shortcuts".into(),
         D::NoShortcutMatches => "No shortcut matches".into(),
         D::MouseRightButton => "Right button on the canvas".into(),
@@ -105,5 +109,9 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::Timeline => "Timeline".into(),
         D::Credits => "Credits".into(),
         D::AppVersion { version } => format!("Asciitect {version}").into(),
+        D::ReleaseTitle { version, date } => format!("{version} · {date}").into(),
+        D::ReleaseNew => "New".into(),
+        D::ReleaseFixed => "Fixed".into(),
+        D::ReleaseQuiet => "No visible change".into(),
     }
 }

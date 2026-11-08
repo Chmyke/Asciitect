@@ -1,4 +1,4 @@
-//! The Layer panel, a section of the Animation tab: the pose of the current layer as fields and
+//! The Layer panel, a section at the foot of the right column: the pose of the current layer as fields and
 //! diamonds, and what each does to the history.
 
 use crate::common::*;
@@ -9,11 +9,9 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
-/// A window on the Animation tab with the Layer section open.
+/// A window with the Layer section open.
 pub fn open_panel() -> Window {
     let mut window = window();
-    window.get_by_label("Animation").click();
-    window.run();
     window.get_by_label(&LayerText::Section.show()).click();
     window.run();
     window

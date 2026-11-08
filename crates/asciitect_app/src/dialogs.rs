@@ -9,6 +9,7 @@ use asciitect_render::MAX_SCALE;
 use asciitect_text::{CommonText, DialogText, Phrase, ShortcutText, ToolText};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
+use crate::animation::DurationUnit;
 use crate::editor::NEW_SIZE;
 use crate::exchange::{FILE_NAME_PROBLEMS, file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
@@ -103,8 +104,11 @@ impl Default for ExportSettings {
 }
 
 pub enum Dialog {
-    /// The person's settings: the language of the interface.
-    Settings,
+    /// The person's settings: the language of the interface and the unit of durations, as
+    /// they are now.
+    Settings {
+        unit: DurationUnit,
+    },
     NewDocument {
         cols: u32,
         rows: u32,
@@ -158,9 +162,18 @@ pub enum Dialog {
         path: PathBuf,
         purpose: Purpose,
     },
-    /// Every shortcut, and where the built-in font comes from. `query` is what the person
-    /// searches for; `fresh` is true until the first frame gives the field the focus;
-    /// `page` is the one that shows.
+    /// The help menu under the "?" button, with the row the keyboard highlights. `fresh` is true
+    /// in the frame that opens it, whose key press opened it and must not close it.
+    HelpMenu {
+        selected: usize,
+        fresh: bool,
+    },
+    /// The release notes, newest first.
+    WhatsNew,
+    /// The version, the page of the program and where its fonts and palette come from.
+    About,
+    /// Every shortcut. `query` is what the person searches for; `fresh` is true until the first
+    /// frame gives the field the focus; `page` is the one that shows.
     Help {
         query: String,
         fresh: bool,
@@ -309,10 +322,14 @@ pub enum Answer {
     Cancel,
     /// Speaks this language from now on; the Settings panel stays open.
     Language(asciitect_text::Lang),
-    /// Opens the list of shortcuts and the credits, from the Settings panel.
+    /// Opens the list of shortcuts, from the Settings panel.
     ShowHelp,
     /// Opens the shortcut editor.
     CustomizeShortcuts,
+    /// Shows and takes durations in this unit from now on; the Settings panel stays open.
+    DurationUnit(DurationUnit),
+    /// Does what a button or a shortcut would: an entry of the help menu.
+    Perform(crate::shortcuts::Action),
     Create {
         cols: u32,
         rows: u32,
@@ -396,6 +413,10 @@ pub enum Answer {
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
 pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
+    // A menu, not a question: it opens under its button and dims nothing.
+    if let Dialog::HelpMenu { selected, fresh } = dialog {
+        return crate::help_menu::show(ctx, selected, std::mem::take(fresh));
+    }
     let mut answer = None;
     // The dialogs whose content changes while they are open keep their width, and so does the
     // one with a sentence long enough to make egui hesitate between two widths.
@@ -451,8 +472,12 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 confirm::replace_existing(ui, path, purpose)
             }
             Dialog::Help { query, fresh, page } => help(ui, Keyboard::of(ctx), query, fresh, page),
-            Dialog::Settings => settings(ui),
+            Dialog::Settings { unit } => settings(ui, *unit),
             Dialog::Shortcuts(editor) => editor.show(ui, Keyboard::of(ctx)),
+            Dialog::WhatsNew => whats_new(ui),
+            Dialog::About => about(ui),
+            // Shown above, outside the modal of the dialogs.
+            Dialog::HelpMenu { .. } => None,
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -865,7 +890,7 @@ pub fn shortcut_matches(query: &str, name: &str, keys: &str) -> bool {
 
 /// The Settings panel: the language, each named in itself (a click speaks it at once), and the
 /// way to the shortcuts and credits, whose button the gear took the place of in the top bar.
-fn settings(ui: &mut Ui) -> Option<Answer> {
+fn settings(ui: &mut Ui, unit: DurationUnit) -> Option<Answer> {
     let mut answer = None;
     ui.heading(crate::shortcuts::Action::Settings.label());
     ui.add_space(4.0);
@@ -885,10 +910,28 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
             }
         }
     });
+    ui.horizontal(|ui| {
+        ui.label(DialogText::FrameDuration.show());
+        for (choice, name) in [
+            (DurationUnit::Milliseconds, DialogText::UnitMilliseconds),
+            (DurationUnit::FramesPerSecond, DialogText::UnitFps),
+        ] {
+            let name = name.show();
+            let tip = crate::shortcuts::tip(&name, &DialogText::WhatDurationUnit.show(), None);
+            if ui
+                .selectable_label(choice == unit, name)
+                .on_hover_text(tip)
+                .clicked()
+                && choice != unit
+            {
+                answer = Some(Answer::DurationUnit(choice));
+            }
+        }
+    });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let keys = Keyboard::of(ui.ctx());
-        let help = crate::shortcuts::Action::Help;
+        let help = crate::shortcuts::Action::Shortcuts;
         if ui
             .button(help.label())
             .on_hover_text(keys.tip(help))
@@ -921,8 +964,6 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
 pub enum HelpPage {
     /// The sheet of every key.
     Sheet,
-    /// The credits and the version.
-    Credits,
     /// The gestures of the mouse, the layers and the timeline.
     Mouse,
 }
@@ -973,16 +1014,11 @@ fn help(
     page: &mut HelpPage,
 ) -> Option<Answer> {
     match *page {
-        HelpPage::Credits => return credits_page(ui, page),
         HelpPage::Mouse => return mouse_page(ui, query, page),
         HelpPage::Sheet => {}
     }
     match crate::shortcut_sheet::show(ui, keys, query, fresh)? {
         crate::shortcut_sheet::Request::Customize => Some(Answer::CustomizeShortcuts),
-        crate::shortcut_sheet::Request::Credits => {
-            *page = HelpPage::Credits;
-            None
-        }
         crate::shortcut_sheet::Request::Mouse => {
             *page = HelpPage::Mouse;
             None
@@ -1051,29 +1087,55 @@ fn mouse_page(ui: &mut Ui, query: &str, page: &mut HelpPage) -> Option<Answer> {
     back_and_close(ui, page)
 }
 
-/// The credits and the version.
-fn credits_page(ui: &mut Ui, page: &mut HelpPage) -> Option<Answer> {
-    // Its own width, wide enough for the longest credit: the window never changes it.
+/// The release notes, newest first, in a list that keeps its height.
+fn whats_new(ui: &mut Ui) -> Option<Answer> {
     ui.set_width(HELP_WIDTH);
-    ui.heading(DialogText::Credits.show());
+    ui.heading(crate::shortcuts::Action::WhatsNew.label());
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .auto_shrink(false)
+        .show(ui, |ui| {
+            for release in asciitect_text::releases() {
+                ui.strong(release.title().show());
+                if release.items.is_empty() {
+                    ui.weak(DialogText::ReleaseQuiet.show());
+                }
+                for item in release.items {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(tag) = item.tag {
+                            ui.strong(tag.text().show());
+                        }
+                        ui.label(item.text());
+                    });
+                }
+                ui.add_space(8.0);
+            }
+        });
+    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
+}
+
+/// The version, which a bug report needs, the page of the program and the credits.
+fn about(ui: &mut Ui) -> Option<Answer> {
+    // Its own width, wide enough for the longest credit: the window never changes it.
+    ui.set_width(HELP_WIDTH);
+    ui.heading(
+        DialogText::AppVersion {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+        .show(),
+    );
+    ui.hyperlink(crate::help_menu::WEBSITE);
+    ui.separator();
+    ui.strong(DialogText::Credits.show());
+    egui::ScrollArea::vertical()
+        .max_height(HELP_LIST_HEIGHT)
         .show(ui, |ui| {
             for credit in font_credits() {
                 ui.label(credit);
             }
             ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
-    ui.separator();
-    // Outside the list, so the version, which a bug report needs, never waits for a scroll.
-    ui.weak(
-        DialogText::AppVersion {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-        }
-        .show(),
-    );
-    back_and_close(ui, page)
+    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1205,19 +1267,14 @@ mod tests {
     }
 
     #[test]
-    fn the_help_tells_the_version_once() {
+    fn about_tells_the_version_once() {
         let page = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
             .build_ui_state(
                 |ui, dialog: &mut Dialog| {
                     show(ui.ctx(), dialog);
                 },
-                // The version is on the page behind the Credits button.
-                Dialog::Help {
-                    query: String::new(),
-                    fresh: false,
-                    page: HelpPage::Credits,
-                },
+                Dialog::About,
             );
         let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
         assert_eq!(page.query_all_by_label(version).count(), 1);

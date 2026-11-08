@@ -23,7 +23,7 @@ fn tooltip_of(window: &mut Window, button: &str) -> String {
 }
 
 fn open_help(window: &mut Window) {
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
 }
 

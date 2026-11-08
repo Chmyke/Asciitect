@@ -95,6 +95,10 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::FileAlreadyExists => "Un fichier de ce nom existe déjà dans ce dossier.".into(),
         D::Shortcuts => "Raccourcis".into(),
         D::Language => "Langue".into(),
+        D::FrameDuration => "Durée des images".into(),
+        D::UnitMilliseconds => "Millisecondes".into(),
+        D::UnitFps => "Images par seconde".into(),
+        D::WhatDurationUnit => "l'unité dans laquelle la timeline montre et reçoit la durée d'une image".into(),
         D::SearchShortcuts => "Chercher un raccourci".into(),
         D::NoShortcutMatches => "Aucun raccourci ne correspond".into(),
         D::MouseRightButton => "Bouton droit sur le canevas".into(),
@@ -105,5 +109,9 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::Timeline => "Timeline".into(),
         D::Credits => "Crédits".into(),
         D::AppVersion { version } => format!("Asciitect {version}").into(),
+        D::ReleaseTitle { version, date } => format!("{version} · {date}").into(),
+        D::ReleaseNew => "Nouveau".into(),
+        D::ReleaseFixed => "Corrigé".into(),
+        D::ReleaseQuiet => "Aucun changement visible".into(),
     }
 }

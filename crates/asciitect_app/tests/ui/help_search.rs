@@ -12,7 +12,7 @@ const SEARCH: &str = "Search shortcuts";
 const NO_MATCH: &str = "No shortcut matches";
 
 fn open_help(window: &mut Window) {
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
 }
 
@@ -75,7 +75,6 @@ fn a_query_that_matches_nothing_says_so_and_keeps_every_row() {
     type_query(&mut window, "zzzzqq");
     window.get_by_label(NO_MATCH);
     window.get_by_role_and_label(Role::Label, "Undo");
-    window.get_by_role_and_label(Role::Button, "Credits");
 }
 
 #[test]

@@ -51,6 +51,17 @@ pub enum TimelineText {
         decimals: usize,
     },
     FpsBelowHundredth,
+    /// A frame rate alone, as `Fps` writes it without its unit: under a frame number.
+    Rate {
+        value: f64,
+        decimals: usize,
+    },
+    /// What follows a frame rate typed in the duration field.
+    FpsSuffix,
+    /// A duration in milliseconds, with its unit.
+    Milliseconds {
+        ms: u32,
+    },
     // The actions on the frames, in the bar and in the menu of a frame number.
     Frames,
     AddFrame,
@@ -106,9 +117,10 @@ pub enum TimelineText {
     Frame {
         number: usize,
     },
+    /// The tooltip of a frame number: `duration` in the unit of the settings, with it.
     FrameTip {
         number: usize,
-        ms: u32,
+        duration: String,
     },
     Layers,
     AddLayer,
@@ -174,13 +186,8 @@ pub enum TimelineText {
     DeleteKey,
     CopyKey,
     PasteKey,
-    // The preview.
-    Preview,
-    PixelsOneToOne,
-    PixelsReduced {
-        step: u32,
-    },
-    AnimationPreview,
+    // The button at the end of the corner that opens the timeline or folds it to the layers.
+    Animate,
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,
     GestureSelectFramesHow,

@@ -86,11 +86,6 @@ const NO_KEY: &[(&str, &str, &str)] = &[
         "Mouse",
         "a page of the window; no key of its own",
     ),
-    (
-        "shortcuts",
-        "Credits",
-        "a page of the window; no key of its own",
-    ),
     (ANY, "Typographer", "a tab"),
     (ANY, "Animation", "a tab"),
     (ANY, "Layer", "a tab"),
@@ -229,8 +224,30 @@ const NO_KEY: &[(&str, &str, &str)] = &[
     ("export", "PNG", "a choice of the export"),
     ("export", "GIF", "a choice of the export"),
     ("export", "TXT", "a choice of the export"),
+    (
+        "help menu",
+        "Keyboard shortcuts",
+        "an entry of the help menu, reached with the arrows and Enter; a key can be given to it",
+    ),
+    (
+        "help menu",
+        "What's new",
+        "an entry of the help menu, reached with the arrows and Enter; a key can be given to it",
+    ),
+    (
+        "help menu",
+        "Website",
+        "an entry of the help menu, reached with the arrows and Enter; a key can be given to it",
+    ),
+    (
+        "help menu",
+        "About Asciitect",
+        "an entry of the help menu, reached with the arrows and Enter; a key can be given to it",
+    ),
     ("settings", "English", "a choice of the settings"),
     ("settings", "Français", "a choice of the settings"),
+    ("settings", "Milliseconds", "a choice of the settings"),
+    ("settings", "Frames per second", "a choice of the settings"),
 ];
 
 /// Widgets that take a click but are parts of a sheet, a grid or a list rather than buttons:

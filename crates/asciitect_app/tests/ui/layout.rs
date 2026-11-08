@@ -9,7 +9,7 @@ use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, SelectShape};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{self, Key, Rect, vec2};
+use eframe::egui::{self, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -175,30 +175,32 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         vec2(1024.0, 700.0),
         vec2(1280.0, 800.0),
     ] {
-        let mut window = window_at(size);
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
-        let (status, timeline) = (
-            panel_rect(&window, "status_bar"),
-            panel_rect(&window, "timeline"),
-        );
-        // The Select button is named after its variant: it is found whichever that is.
-        for shape in SelectShape::ALL {
-            window.state_mut().editor.session.set_select_shape(shape);
+        // The band folded to the layers, then the timeline open.
+        for (open, band) in [(false, "layers"), (true, "timeline")] {
+            let mut window = window_at(size);
+            window.state_mut().panels.animation.set_timeline_open(open);
             window.run();
-            for tool in TOOLS {
-                let rect = tool_button(&window, tool).rect();
-                assert!(
-                    screen.contains_rect(rect),
-                    "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
-                );
-                assert!(
-                    rect.bottom() <= status.top(),
-                    "{tool:?} at {size:?} reaches the status bar: {rect:?}"
-                );
-                assert!(
-                    !rect.intersects(timeline),
-                    "{tool:?} at {size:?} touches the timeline: {rect:?}"
-                );
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let (status, timeline) = (panel_rect(&window, "status_bar"), panel_rect(&window, band));
+            // The Select button is named after its variant: it is found whichever that is.
+            for shape in SelectShape::ALL {
+                window.state_mut().editor.session.set_select_shape(shape);
+                window.run();
+                for tool in TOOLS {
+                    let rect = tool_button(&window, tool).rect();
+                    assert!(
+                        screen.contains_rect(rect),
+                        "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
+                    );
+                    assert!(
+                        rect.bottom() <= status.top(),
+                        "{tool:?} at {size:?} reaches the status bar: {rect:?}"
+                    );
+                    assert!(
+                        !rect.intersects(timeline),
+                        "{tool:?} at {size:?} touches the {band}: {rect:?}"
+                    );
+                }
             }
         }
     }
@@ -229,20 +231,17 @@ fn the_name_is_in_the_title_and_not_in_the_top_bar() {
     assert!(window.query_by_label("*").is_none());
 }
 
-/// The version of the program, as the help shows it.
+/// The version of the program, as About shows it.
 const VERSION_LINE: &str = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
 
-/// The help lists many shortcuts and scrolls; the version stays in view, once, above Close.
+/// About lists many credits and scrolls; the version stays in view, once, above Close.
 #[test]
-fn the_version_shows_in_the_help_without_scrolling() {
+fn the_version_shows_in_about_without_scrolling() {
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         let mut window = window_at(size);
-        window.key_press(Key::F1);
-        window.run();
-        // The version is on the page behind the Credits button.
         window
-            .get_by_role_and_label(Role::Button, "Credits")
-            .click();
+            .state_mut()
+            .perform(asciitect_app::shortcuts::Action::About);
         window.run();
         assert_eq!(
             window.query_all_by_label(VERSION_LINE).count(),
