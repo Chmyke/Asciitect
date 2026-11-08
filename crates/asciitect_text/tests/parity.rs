@@ -34,6 +34,7 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("workshop.rs", "T::SectionImage"),
     // Names, units, formats and keys known to all.
     ("dialogs.rs", "D::AppVersion"),
+    ("dialogs.rs", "D::ReleaseTitle"),
     ("dialogs.rs", "D::ExportPixels"),
     ("dialogs.rs", "D::FormatGif"),
     ("dialogs.rs", "D::FormatPng"),

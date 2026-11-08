@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.1.18",
+    "version": "0.1.19",
     "date": "2026-11-08",
     "items": [
       {
@@ -12,6 +12,17 @@
         "tag": "new",
         "en": "The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.",
         "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages du calque, les effets et les filtres rangés dans une section à son pied."
+      }
+    ]
+  },
+  {
+    "version": "0.1.18",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
+        "fr": "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes."
       }
     ]
   },

@@ -52,6 +52,11 @@ pub enum ShortcutText {
     ActionHelp,
     ActionSettings,
     ActionToggleTimeline,
+    // The entries of the help menu.
+    ActionShortcuts,
+    ActionWhatsNew,
+    ActionWebsite,
+    ActionAbout,
     ActionPlayPause,
     ActionPreviousFrame,
     ActionNextFrame,
@@ -143,6 +148,10 @@ pub enum ShortcutText {
     WhatFilters,
     WhatResetColors,
     WhatToggleTimeline,
+    WhatShortcuts,
+    WhatWhatsNew,
+    WhatWebsite,
+    WhatAbout,
     // Modifiers, written with the plus that joins them to the key.
     ModCmd,
     ModCtrl,

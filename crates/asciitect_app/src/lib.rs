@@ -26,6 +26,7 @@ pub mod frame;
 pub mod glyph_editor;
 pub mod glyph_window;
 pub mod glyphs;
+pub mod help_menu;
 pub mod icon;
 pub mod icons;
 pub mod language;

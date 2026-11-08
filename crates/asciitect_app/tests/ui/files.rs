@@ -326,7 +326,7 @@ fn closing_while_a_dialog_is_open_closes_it_and_asks_about_the_changes() {
     for (key, open) in [
         (
             Key::F1,
-            (|d: &Dialog| matches!(d, Dialog::Help { .. })) as fn(&Dialog) -> bool,
+            (|d: &Dialog| matches!(d, Dialog::HelpMenu { .. })) as fn(&Dialog) -> bool,
         ),
         (Key::N, |d: &Dialog| matches!(d, Dialog::Unsaved { .. })),
     ] {

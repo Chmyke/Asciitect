@@ -53,8 +53,14 @@ pub enum Action {
     FlipVertical,
     RotateRight,
     RotateLeft,
+    /// Opens the help menu.
     Help,
     Settings,
+    // The entries of the help menu: each one an action, so a key can reach it directly.
+    Shortcuts,
+    WhatsNew,
+    Website,
+    About,
     PlayPause,
     PreviousFrame,
     NextFrame,
@@ -122,7 +128,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 68] = [
+    pub const ALL: [Action; 72] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -168,6 +174,10 @@ impl Action {
         Self::RotateLeft,
         Self::Help,
         Self::Settings,
+        Self::Shortcuts,
+        Self::WhatsNew,
+        Self::Website,
+        Self::About,
         Self::PlayPause,
         Self::PreviousFrame,
         Self::NextFrame,
@@ -242,6 +252,10 @@ impl Action {
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::Shortcuts => ShortcutText::ActionShortcuts,
+            Self::WhatsNew => ShortcutText::ActionWhatsNew,
+            Self::Website => ShortcutText::ActionWebsite,
+            Self::About => ShortcutText::ActionAbout,
             Self::PlayPause => ShortcutText::ActionPlayPause,
             Self::PreviousFrame => ShortcutText::ActionPreviousFrame,
             Self::NextFrame => ShortcutText::ActionNextFrame,
@@ -317,6 +331,10 @@ impl Action {
             Self::RotateLeft => ShortcutText::WhatRotateLeft,
             Self::Help => ShortcutText::WhatHelp,
             Self::Settings => ShortcutText::WhatSettings,
+            Self::Shortcuts => ShortcutText::WhatShortcuts,
+            Self::WhatsNew => ShortcutText::WhatWhatsNew,
+            Self::Website => ShortcutText::WhatWebsite,
+            Self::About => ShortcutText::WhatAbout,
             Self::PlayPause => ShortcutText::WhatPlayPause,
             Self::PreviousFrame => ShortcutText::WhatPreviousFrame,
             Self::NextFrame => ShortcutText::WhatNextFrame,
@@ -402,6 +420,7 @@ impl Action {
             Self::RotateRight => shift(Key::R),
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
+            Self::Shortcuts | Self::WhatsNew | Self::Website | Self::About => None,
             Self::Settings => ctrl(Key::Comma),
             Self::PlayPause => plain(Key::Space),
             Self::PreviousFrame => ctrl(Key::ArrowLeft),
@@ -796,19 +815,13 @@ mod tests {
         assert_eq!(rebind(Action::Help, f2), Ok(()));
         assert_eq!(resolve(Key::F2, Modifiers::NONE), Some(Action::Help));
         assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
-        assert_eq!(
-            Action::Help.tip(),
-            "Shortcuts and credits: every key and the credits (F2)"
-        );
+        assert_eq!(Action::Help.tip(), "Help: opens the help menu (F2)");
         assert!(belongs_to_page(Key::F2, Modifiers::NONE, false));
         assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
         // A key another action has is refused; none at all is allowed.
         assert_eq!(rebind(Action::Help, ctrl(Key::S)), Err(Action::Save));
         assert_eq!(rebind(Action::Help, None), Ok(()));
-        assert_eq!(
-            Action::Help.tip(),
-            "Shortcuts and credits: every key and the credits"
-        );
+        assert_eq!(Action::Help.tip(), "Help: opens the help menu");
         reset_bindings();
         assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
     }
@@ -1030,10 +1043,7 @@ mod tests {
             "Pencil: paints the brush cell by cell (B)",
             "no Ctrl to rename"
         );
-        assert_eq!(
-            mac.tip(Action::Help),
-            "Shortcuts and credits: every key and the credits (F1)"
-        );
+        assert_eq!(mac.tip(Action::Help), "Help: opens the help menu (F1)");
         let page = Keyboard {
             browser: true,
             mac: true,
@@ -1126,6 +1136,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
+        assert_eq!(Action::ALL.len(), 71);
     }
 
     #[test]

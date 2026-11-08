@@ -9,7 +9,7 @@ use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, SelectShape};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{self, Key, Rect, vec2};
+use eframe::egui::{self, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -231,15 +231,17 @@ fn the_name_is_in_the_title_and_not_in_the_top_bar() {
     assert!(window.query_by_label("*").is_none());
 }
 
-/// The version of the program, as the help shows it.
+/// The version of the program, as About shows it.
 const VERSION_LINE: &str = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
 
-/// The help lists many shortcuts and scrolls; the version stays in view, once, above Close.
+/// About lists many credits and scrolls; the version stays in view, once, above Close.
 #[test]
-fn the_version_shows_in_the_help_without_scrolling() {
+fn the_version_shows_in_about_without_scrolling() {
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         let mut window = window_at(size);
-        window.key_press(Key::F1);
+        window
+            .state_mut()
+            .perform(asciitect_app::shortcuts::Action::About);
         window.run();
         assert_eq!(
             window.query_all_by_label(VERSION_LINE).count(),

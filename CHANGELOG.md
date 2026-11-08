@@ -1,9 +1,13 @@
 # Changelog
 
-## 0.1.18 · 2026-11-08
+## 0.1.19 · 2026-11-08
 
 - **New** · When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.
 - **New** · The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.
+
+## 0.1.18 · 2026-11-08
+
+- **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
 
 ## 0.1.17 · 2026-11-08
 
