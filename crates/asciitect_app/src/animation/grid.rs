@@ -1121,7 +1121,7 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             };
             let keyboard = Keyboard::of(ui.ctx());
             for (icon, action, reason) in [
-                (Icon::AddLayer, Action::AddLayer, None),
+                (Icon::AddLayer, Action::NewLayer, None),
                 (Icon::Trash, Action::DeleteLayer, delete_reason),
                 (Icon::MoveLayerUp, Action::MoveLayerUp, None),
                 (Icon::MoveLayerDown, Action::MoveLayerDown, None),

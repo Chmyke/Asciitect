@@ -69,6 +69,24 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionReferencePanel => "Image de référence",
         S::ActionFilters => "Filtres",
         S::ActionResetColors => "Couleurs par défaut",
+        S::ActionPickGlyph => "Choisir un glyphe",
+        S::ActionGlyphWindow => "Fenêtre des glyphes",
+        S::ActionGlyphColor { n } => return format!("Couleur du glyphe {n}").into(),
+        S::ActionBackgroundColor { n } => return format!("Couleur du fond {n}").into(),
+        S::ActionNoBackground => "Pas de fond",
+        S::ActionPreviousColor => "Couleur précédente",
+        S::ActionNextColor => "Couleur suivante",
+        S::ActionWriteGlyph => "Écrire le glyphe",
+        S::ActionWriteColor => "Écrire la couleur",
+        S::ActionWriteBackground => "Écrire le fond",
+        S::ActionCursorLeft => "Curseur à gauche",
+        S::ActionCursorRight => "Curseur à droite",
+        S::ActionCursorUp => "Curseur en haut",
+        S::ActionCursorDown => "Curseur en bas",
+        S::ActionPressRelease => "Appuyer et relâcher",
+        S::ActionLayerAbove => "Calque au-dessus",
+        S::ActionLayerBelow => "Calque en dessous",
+        S::ActionCustomizeShortcuts => "Personnaliser les raccourcis…",
         S::WhatNew => "commence un nouveau dessin",
         S::WhatOpen => "ouvre un dessin depuis un fichier",
         S::WhatSave => "enregistre le dessin dans son fichier",
@@ -134,6 +152,28 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::WhatReferencePanel => "une image à décalquer ou à convertir",
         S::WhatFilters => "changent les couleurs ou les glyphes du dessin",
         S::WhatResetColors => "glyphe blanc sur fond transparent",
+        S::WhatPickGlyph => "tape le glyphe avec lequel peindre",
+        S::WhatGlyphWindow => "ouvre la planche de tous les glyphes de la police",
+        S::WhatGlyphColor { n } => {
+            return format!("peint le glyphe avec la couleur {n} de la palette").into();
+        }
+        S::WhatBackgroundColor { n } => {
+            return format!("peint le fond avec la couleur {n} de la palette").into();
+        }
+        S::WhatNoBackground => "rend le fond transparent",
+        S::WhatPreviousColor => "prend la couleur d'avant dans la palette pour le glyphe",
+        S::WhatNextColor => "prend la couleur d'après dans la palette pour le glyphe",
+        S::WhatWriteGlyph => "allume ou éteint le glyphe que l'outil écrit",
+        S::WhatWriteColor => "allume ou éteint la couleur du glyphe que l'outil écrit",
+        S::WhatWriteBackground => "allume ou éteint le fond que l'outil écrit",
+        S::WhatCursorLeft => "déplace le curseur de case d'une case vers la gauche",
+        S::WhatCursorRight => "déplace le curseur de case d'une case vers la droite",
+        S::WhatCursorUp => "déplace le curseur de case d'une case vers le haut",
+        S::WhatCursorDown => "déplace le curseur de case d'une case vers le bas",
+        S::WhatPressRelease => "peint sous le curseur de case comme un clic",
+        S::WhatLayerAbove => "choisit le calque au-dessus de celui-ci",
+        S::WhatLayerBelow => "choisit le calque en dessous de celui-ci",
+        S::WhatCustomizeShortcuts => "change la touche de n'importe quelle action",
         S::ModCmd => "Cmd+",
         S::ModCtrl => "Ctrl+",
         S::ModShift => "Maj+",
@@ -147,6 +187,8 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::KeyRight => "→",
         S::KeyUp => "↑",
         S::KeyDown => "↓",
+        S::KeyPageUp => "Page préc.",
+        S::KeyPageDown => "Page suiv.",
         S::Tip { name, what, key } => {
             return format!("{name} : {what} ({key})").into();
         }

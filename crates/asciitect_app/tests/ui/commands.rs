@@ -1,7 +1,7 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::shortcuts::{Action, Binding, rebind, reset_bindings};
+use asciitect_app::shortcuts::{Action, Binding, assign, reset_bindings};
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
@@ -295,15 +295,14 @@ fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
 
 #[test]
 fn space_on_a_focused_button_is_not_a_shortcut() {
-    // Space plays the animation by default; a key can be given to any action (`rebind`), here
-    // to one whose effect shows at once.
-    let space = Binding {
+    // Shift+Space plays the animation by default, and Space is free; a key can be given to any
+    // action (`assign`), here to one whose effect shows at once.
+    let space = Binding::Key {
         key: Key::Space,
         command: false,
         shift: false,
     };
-    assert_eq!(rebind(Action::PlayPause, None), Ok(()));
-    assert_eq!(rebind(Action::Eraser, Some(space)), Ok(()));
+    assert_eq!(assign(Action::Eraser, 0, Some(space)), Ok(()));
     let mut window = window();
     key(&mut window, Key::Space);
     assert_eq!(

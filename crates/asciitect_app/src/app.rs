@@ -388,7 +388,7 @@ impl App {
         // playback running.
         let surface = &mut self.panels.surface;
         match action {
-            Action::Grid => surface.grid = !surface.grid,
+            Action::ToggleGrid => surface.grid = !surface.grid,
             Action::Transparency => surface.transparency = !surface.transparency,
             Action::ReferencePanel => self.panels.reference.toggle(),
             Action::Filters => self.panels.filters.toggle_list(),
@@ -499,7 +499,7 @@ impl App {
             | Action::SmallerBrush
             | Action::LargerBrush
             | Action::Fonts
-            | Action::Grid
+            | Action::ToggleGrid
             | Action::Transparency
             | Action::ReferencePanel
             | Action::Filters
@@ -510,15 +510,50 @@ impl App {
             | Action::LastFrame
             | Action::LoopPlayback
             | Action::OnionSkin
-            | Action::AddFrame
+            | Action::NewFrame
             | Action::DuplicateFrame
             | Action::DeleteFrame
             | Action::MoveFrameLeft
             | Action::MoveFrameRight
-            | Action::AddLayer
+            | Action::NewLayer
             | Action::DeleteLayer
             | Action::MoveLayerUp
             | Action::MoveLayerDown => {}
+            // Wired by the keyboard lot: the keys exist in the table, the actions come next.
+            Action::PickGlyph
+            | Action::GlyphWindow
+            | Action::GlyphColor1
+            | Action::GlyphColor2
+            | Action::GlyphColor3
+            | Action::GlyphColor4
+            | Action::GlyphColor5
+            | Action::GlyphColor6
+            | Action::GlyphColor7
+            | Action::GlyphColor8
+            | Action::GlyphColor9
+            | Action::BackgroundColor1
+            | Action::BackgroundColor2
+            | Action::BackgroundColor3
+            | Action::BackgroundColor4
+            | Action::BackgroundColor5
+            | Action::BackgroundColor6
+            | Action::BackgroundColor7
+            | Action::BackgroundColor8
+            | Action::BackgroundColor9
+            | Action::NoBackground
+            | Action::PreviousColor
+            | Action::NextColor
+            | Action::WriteGlyph
+            | Action::WriteColor
+            | Action::WriteBackground
+            | Action::CursorLeft
+            | Action::CursorRight
+            | Action::CursorUp
+            | Action::CursorDown
+            | Action::PressRelease
+            | Action::LayerAbove
+            | Action::LayerBelow
+            | Action::CustomizeShortcuts => {}
         }
     }
 

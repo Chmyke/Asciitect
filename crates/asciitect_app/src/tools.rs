@@ -265,7 +265,7 @@ fn variant_menu(
         .iter()
         .map(|variant| match variant {
             Variant::Box(style) if *style != session.box_style() => None,
-            variant => keys.binding(variant.action()),
+            variant => keys.first_key(variant.action()),
         })
         .map(|binding| {
             binding

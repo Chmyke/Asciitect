@@ -241,7 +241,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
     let count = editor.session.doc().frames().len();
     let many = picked.len() > 1;
-    button(ui, editor, panel, Icon::AddFrame, Action::AddFrame, None);
+    button(ui, editor, panel, Icon::AddFrame, Action::NewFrame, None);
     let duplicate = many.then_some(TimelineText::WhatDuplicatePicked);
     button(
         ui,

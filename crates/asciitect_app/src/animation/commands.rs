@@ -24,9 +24,9 @@ pub fn can(editor: &Editor, panel: &AnimationPanel, action: Action) -> Option<bo
         | Action::LastFrame
         | Action::LoopPlayback
         | Action::OnionSkin
-        | Action::AddFrame
+        | Action::NewFrame
         | Action::DuplicateFrame
-        | Action::AddLayer => true,
+        | Action::NewLayer => true,
         Action::DeleteFrame => picked.len() < count,
         Action::MoveFrameLeft => picked.first().is_some_and(|first| *first > 0),
         Action::MoveFrameRight => picked.last().is_some_and(|last| last + 1 < count),
@@ -67,12 +67,12 @@ pub fn act(editor: &mut Editor, panel: &mut AnimationPanel, action: Action, now:
         Action::LastFrame => go_to(editor, panel, count - 1),
         Action::LoopPlayback => panel.looping = !panel.looping,
         Action::OnionSkin => panel.onion = !panel.onion,
-        Action::AddFrame => transport::add_frame(editor, panel),
+        Action::NewFrame => transport::add_frame(editor, panel),
         Action::DuplicateFrame => transport::duplicate_frames(editor, panel),
         Action::DeleteFrame => transport::delete_frames(editor, panel),
         Action::MoveFrameLeft => transport::move_frames(editor, panel, false),
         Action::MoveFrameRight => transport::move_frames(editor, panel, true),
-        Action::AddLayer => grid::layer_action(editor, panel, LayerAction::Add),
+        Action::NewLayer => grid::layer_action(editor, panel, LayerAction::Add),
         Action::DeleteLayer => grid::layer_action(editor, panel, LayerAction::Delete),
         Action::MoveLayerUp => grid::layer_action(editor, panel, LayerAction::Up),
         Action::MoveLayerDown => grid::layer_action(editor, panel, LayerAction::Down),

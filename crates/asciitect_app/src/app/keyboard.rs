@@ -3,7 +3,7 @@
 use eframe::egui::{self, Event, Key};
 
 use super::App;
-use crate::shortcuts::{Action, Keyboard};
+use crate::shortcuts::{Action, Binding, Keyboard};
 
 /// The keys a focused widget that is not a text field takes for itself: egui presses the button
 /// on Enter and Space, and moves the focus on an arrow.
@@ -14,20 +14,14 @@ fn focused_widget_owns(key: Key) -> bool {
     )
 }
 
-/// The action a typed character stands for, while the action keeps its own key: `[` and `]`,
-/// which AltGr layouts (AZERTY) write with a modifier egui may not map to the bracket keys, and
-/// `+`, a key of its own on AZERTY and on the keypad while the zoom in key is `=`.
+/// The action a typed character stands for: the one that holds that sign in the table. A sign
+/// is read by the character typed, whatever keys produced it (AltGr layouts, such as AZERTY,
+/// write `[` and `]` with a modifier egui may not map to the bracket keys).
 fn typed_action(ctx: &egui::Context, text: &str) -> Option<Action> {
-    let action = match text {
-        "[" => Action::SmallerBrush,
-        "]" => Action::LargerBrush,
-        "+" => Action::ZoomIn,
-        _ => return None,
-    };
-    (Keyboard::of(ctx).binding(action) == action.default_binding()).then_some(action)
+    Keyboard::of(ctx).typed(text)
 }
 
-/// How many key presses of each action a character stands for (by `Action as usize`) the batch
+/// How many key presses of each action that a sign stands for (by `Action as usize`) the batch
 /// holds. The typed character of a press comes before or after the press, so the two are
 /// matched by count and not by order: a press and its character make one step.
 fn typed_key_presses(
@@ -44,10 +38,11 @@ fn typed_key_presses(
             ..
         } = event
             && let Some(action) = keyboard.resolve(*key, *modifiers)
-            && matches!(
-                action,
-                Action::SmallerBrush | Action::LargerBrush | Action::ZoomIn
-            )
+            && keyboard
+                .keys(action)
+                .iter()
+                .flatten()
+                .any(|binding| matches!(binding, Binding::Char(_)))
         {
             *presses.entry(action as usize).or_default() += 1;
         }

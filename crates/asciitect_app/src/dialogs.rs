@@ -918,7 +918,7 @@ fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Op
     let shortcuts = found(
         keys.actions()
             .map(|action| {
-                let how = keys.binding(action).map(|binding| keys.describe(binding));
+                let how = keys.first_key(action).map(|binding| keys.describe(binding));
                 (action.label(), how.unwrap_or_default())
             })
             .collect(),
