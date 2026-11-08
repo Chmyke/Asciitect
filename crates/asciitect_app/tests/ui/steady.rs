@@ -490,7 +490,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
         window.run();
         hover_moves_except(&mut window, &behind)
     }
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         let found = sweep(|window| window.state_mut().perform(action));
         assert!(
             found.is_empty(),
@@ -1251,7 +1251,7 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         found
     }
     let mut found = Vec::new();
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         found.extend(
             still(window(), |window| window.state_mut().perform(action))
                 .into_iter()
@@ -2077,16 +2077,16 @@ fn three_sizes() -> [eframe::egui::Vec2; 3] {
 fn choosing_the_tool_the_brush_group_follows_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        // Pencil, Line (greyed group), Eraser, Picker (greyed), Pencil again, and the right
-        // button taking the eraser while the left is a Line.
-        for tool in [Action::Line, Action::Eraser, Action::Picker, Action::Pencil] {
+        // Pencil, Rectangle (greyed group), Eraser, Picker (greyed), Pencil again, and the right
+        // button taking the eraser while the left is a Rectangle.
+        for tool in [Action::Rect, Action::Eraser, Action::Picker, Action::Pencil] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(tool);
                 window.run();
             });
             assert_still(&found);
         }
-        window.state_mut().perform(Action::Line);
+        window.state_mut().perform(Action::Rect);
         window.run();
         for right in [Tool::Picker, Tool::Eraser] {
             let found = change_moves(&mut window, |window| {
@@ -2637,7 +2637,7 @@ fn switching_plain_and_box_and_tip_and_thickness_moves_nothing() {
         let brush = brush_button(&window).rect();
         let column = tool_button(&window, Action::Rect).rect();
         for action in [
-            Action::Line,
+            Action::Ellipse,
             Action::BoxTool,
             Action::Rect,
             Action::Pencil,
@@ -2670,7 +2670,7 @@ fn turning_the_brush_group_to_the_gradient_and_back_moves_nothing() {
             Action::Gradient,
             Action::Pencil,
             Action::Gradient,
-            Action::Line,
+            Action::Rect,
         ] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(action);

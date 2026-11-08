@@ -23,7 +23,6 @@ pub enum Icon {
     Checker,
     Pencil,
     Eraser,
-    Line,
     Rect,
     Box,
     Ellipse,
@@ -40,6 +39,7 @@ pub enum Icon {
     Filters,
     MoveTool,
     Settings,
+    Help,
     Swap,
     Reset,
     FlipHorizontal,
@@ -108,7 +108,6 @@ impl Icon {
         Self::Checker,
         Self::Pencil,
         Self::Eraser,
-        Self::Line,
         Self::Rect,
         Self::Box,
         Self::Ellipse,
@@ -125,6 +124,7 @@ impl Icon {
         Self::Filters,
         Self::MoveTool,
         Self::Settings,
+        Self::Help,
         Self::Swap,
         Self::Reset,
         Self::FlipHorizontal,
@@ -540,11 +540,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([at(-5.0, 8.5), at(-3.0, 8.5)], crumbs);
             line(&[(2.0, 8.5), (9.0, 8.5)]);
         }
-        Icon::Line => {
-            line(&[(-7.0, 7.0), (7.0, -7.0)]);
-            painter.circle_filled(at(-7.0, 7.0), 2.0, color);
-            painter.circle_filled(at(7.0, -7.0), 2.0, color);
-        }
         Icon::Rect => {
             let square = Rect::from_center_size(center, vec2(16.0, 12.0));
             painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
@@ -756,6 +751,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 .collect();
             painter.add(egui::Shape::closed_line(teeth, stroke));
             painter.circle_stroke(center, 2.5, stroke);
+        }
+        Icon::Help => {
+            // A question mark: a hook that curls down to a short stem, and a dot below.
+            let hook: Vec<(f32, f32)> = (0..=8)
+                .map(|step| {
+                    let angle = (-200.0_f32 + 250.0 * step as f32 / 8.0).to_radians();
+                    (4.5 * angle.cos(), -4.0 + 4.5 * angle.sin())
+                })
+                .collect();
+            line(&hook);
+            let (end_x, end_y) = hook[hook.len() - 1];
+            line(&[(end_x, end_y), (0.0, 1.5), (0.0, 3.5)]);
+            painter.circle_filled(at(0.0, 7.5), 1.3, color);
         }
         Icon::Swap => {
             line(&[(-8.0, -3.0), (8.0, -3.0)]);

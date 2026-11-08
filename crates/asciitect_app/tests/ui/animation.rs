@@ -1081,7 +1081,7 @@ fn a_drop_outside_the_grid_changes_nothing() {
 fn the_help_lists_the_timeline_gestures() {
     let mut w = window();
     w.state_mut()
-        .perform(asciitect_app::shortcuts::Action::Help);
+        .perform(asciitect_app::shortcuts::Action::Shortcuts);
     w.run();
     for (what, how) in asciitect_app::animation::GESTURES {
         let (what, how) = (what.to_string(), how.to_string());

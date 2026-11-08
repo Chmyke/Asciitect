@@ -1,9 +1,20 @@
 # Changelog
 
-## 0.1.17 · 2026-11-08
+## 0.1.19 · 2026-11-08
 
 - **New** · The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.
 - **New** · The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.
+
+## 0.1.18 · 2026-11-08
+
+- **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
+
+## 0.1.17 · 2026-11-08
+
+- **New** · Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.
+- **New** · A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.
+- **New** · The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.
+- **New** · Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.
 
 ## 0.1.16 · 2026-11-08
 

@@ -11,7 +11,7 @@ const SEARCH: &str = "Search shortcuts";
 const NO_MATCH: &str = "No shortcut matches";
 
 fn open_help(window: &mut Window) {
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
 }
 
@@ -67,7 +67,7 @@ fn the_keys_are_searched_with_plus_and_spaces() {
 }
 
 #[test]
-fn a_query_that_matches_nothing_says_so_and_keeps_the_credits() {
+fn a_query_that_matches_nothing_says_so() {
     let mut window = window();
     open_help(&mut window);
     type_query(&mut window, "zzzzqq");
@@ -77,7 +77,6 @@ fn a_query_that_matches_nothing_says_so_and_keeps_the_credits() {
             .query_by_role_and_label(Role::Label, "Undo")
             .is_none()
     );
-    window.get_by_label("Credits");
 }
 
 #[test]
@@ -87,19 +86,12 @@ fn filtering_moves_neither_the_field_nor_the_close_button() {
         open_help(&mut window);
         let field = rect_of(&window, Role::TextInput, SEARCH);
         let close = rect_of(&window, Role::Button, "Close");
-        let version = window
-            .get_by_label_contains(concat!("Asciitect ", env!("CARGO_PKG_VERSION")))
-            .rect();
         type_query(&mut window, query);
         for _ in 0..3 {
             window.step();
         }
         assert_eq!(rect_of(&window, Role::TextInput, SEARCH), field, "{query}");
         assert_eq!(rect_of(&window, Role::Button, "Close"), close, "{query}");
-        let version_now = window
-            .get_by_label_contains(concat!("Asciitect ", env!("CARGO_PKG_VERSION")))
-            .rect();
-        assert_eq!(version_now, version, "{query}");
     }
 }
 

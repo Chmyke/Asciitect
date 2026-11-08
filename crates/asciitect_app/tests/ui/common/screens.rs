@@ -52,8 +52,8 @@ pub fn screens() -> Vec<Screen> {
     vec![
         ("start", Box::new(|_: &mut Window| {})),
         ("pencil", tool(Action::Pencil)),
-        ("line", tool(Action::Line)),
         ("rectangle", tool(Action::Rect)),
+        ("ellipse", tool(Action::Ellipse)),
         ("box", tool(Action::BoxTool)),
         ("fill", tool(Action::Fill)),
         ("gradient", tool(Action::Gradient)),
@@ -106,7 +106,10 @@ pub fn screens() -> Vec<Screen> {
                 );
             }),
         ),
-        ("shortcuts", tool(Action::Help)),
+        ("help menu", tool(Action::Help)),
+        ("shortcuts", tool(Action::Shortcuts)),
+        ("whats new", tool(Action::WhatsNew)),
+        ("about", tool(Action::About)),
         ("settings", tool(Action::Settings)),
         ("new document", tool(Action::New)),
         ("export", tool(Action::Export)),

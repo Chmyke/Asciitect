@@ -422,8 +422,9 @@ const MENU_RECORDER = `(() => {
 await scenario('a right click erases and opens no menu', { inject: [MENU_RECORDER] }, async (b) => {
   await waitState(b, 'running');
   await sleep(500);
-  // The Line tool shows no preview under the pointer: the capture of the cell is the drawing alone.
-  await letter(b, 'l');
+  // The Rectangle tool shows no preview under the pointer: the capture of the cell is the drawing
+  // alone, and a click draws the one cell.
+  await letter(b, 'u');
   const at = { x: 330, y: 250 };
   const cell = async () => createHash('sha1').update(await b.screenshot(null, { clip: { x: 318, y: 238, width: 24, height: 24, scale: 1 } })).digest('hex');
   const click = async (button, buttons) => {
@@ -598,14 +599,15 @@ await scenario("a right click on the timeline opens its menu, not the browser's"
 const files = await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 
 // The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
-// F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
+// F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar. F1 opens the
+// help menu, whose first entry, chosen with Enter, is the list of shortcuts.
 await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, async (b) => {
   await waitState(b, 'running');
   await sleep(500);
   const initial = await settled(b);
   const plain = await files.still(b);
   await press(b, 'F1', 'F1', 112);
-  check('F1 opens the help of Asciitect (the picture changes)', (await settled(b)) !== initial);
+  check('F1 opens the help menu of Asciitect (the picture changes)', (await settled(b)) !== initial);
   const f1 = await lastKey(b);
   check('the page took F1 back from the browser (default action prevented)', f1?.key === 'F1' && f1.prevented === true, JSON.stringify(f1));
   const f1Tabs = await strays(b);
@@ -622,6 +624,8 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
     }
     return now;
   };
+  // Enter chooses the first entry of the menu: the list of shortcuts, with its search field.
+  await press(b, 'Enter', 'Enter', 13);
   const field = await focusOn('INPUT');
   check('the search field of the help has the focus (the hidden input of eframe)', field === 'INPUT', field);
   await press(b, 'Escape', 'Escape', 27);
@@ -646,7 +650,7 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('Ctrl+Y redoes it (star)', redone === 'Untitled * - Asciitect', redone);
   // Plain letters still choose a tool: each of the eight gives its own picture.
   const seen = new Set();
-  for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
+  for (const ch of ['b', 'e', 'o', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
   check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });

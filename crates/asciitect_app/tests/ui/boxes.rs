@@ -1,8 +1,8 @@
-//! The Rectangle button and its variants, the plain rectangle and the five styles of box: a
+//! The Shapes button and its variants, the rectangle, the ellipse and the five styles of box: a
 //! click on the button already chosen opens its menu, each style row shows a small frame drawn
 //! with the drawing's font and is greyed when that font lacks some of its characters, and the
 //! keys U and K choose the plain rectangle and the box. The Brush group follows the tool: the
-//! tip of the pencil or the eraser, the thickness of Line, Rectangle and Ellipse, greyed for the
+//! tip of the pencil or the eraser, the thickness of Rectangle and Ellipse, greyed for the
 //! box.
 
 use crate::common::*;
@@ -19,8 +19,17 @@ use eframe::egui::{
 use egui_kittest::Node;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
-/// The names of the rows of the menu of the Rectangle button, in its order.
-const ROWS: [&str; 6] = ["Rectangle", "Single", "Double", "Heavy", "Rounded", "ASCII"];
+/// The names of the rows of the menu of the Shapes button, in its order: the two shapes, then
+/// the styles of box.
+const ROWS: [&str; 7] = [
+    "Rectangle",
+    "Ellipse",
+    "Single",
+    "Double",
+    "Heavy",
+    "Rounded",
+    "ASCII",
+];
 
 fn session(window: &Window) -> &asciitect_core::Session {
     &window.state().editor.session
@@ -44,14 +53,14 @@ fn row<'a>(window: &'a Window, name: &str) -> Option<Node<'a>> {
         .find(|node| node.rect().left() >= column.right())
 }
 
-/// How many rows of the Rectangle menu show.
+/// How many rows of the Shapes menu show.
 fn menu_rows(window: &Window) -> usize {
     ROWS.iter()
         .filter(|name| row(window, name).is_some())
         .count()
 }
 
-/// The name the Rectangle button reads.
+/// The name the Shapes button reads.
 fn rect_name(window: &Window) -> String {
     tool_button(window, Action::Rect)
         .accesskit_node()
@@ -83,12 +92,12 @@ fn window_in(font: asciitect_core::Font) -> Window {
     window_of(app)
 }
 
-/// Opens the menu of the Rectangle button, choosing the tool first.
+/// Opens the menu of the Shapes button, choosing the rectangle first.
 fn open_menu(window: &mut Window) {
     window.state_mut().perform(Action::Rect);
     window.run();
     click_rect(window);
-    assert_eq!(menu_rows(window), 6, "the menu opens");
+    assert_eq!(menu_rows(window), 7, "the menu opens");
 }
 
 /// Whether a tooltip with `words` shows once the pointer, moved to `at`, has rested there. It
@@ -113,14 +122,14 @@ fn tooltip_shows(window: &mut Window, at: Pos2, words: &str) -> bool {
 }
 
 #[test]
-fn a_second_click_opens_six_rows_and_a_style_makes_the_button_a_box() {
+fn a_second_click_opens_seven_rows_and_a_style_makes_the_button_a_box() {
     let mut window = window();
     assert_eq!(rect_name(&window), "Rectangle");
     click_rect(&mut window);
     assert_eq!(session(&window).tool, Tool::Rect);
     assert_eq!(menu_rows(&window), 0, "the first click opens no menu");
     click_rect(&mut window);
-    assert_eq!(menu_rows(&window), 6, "the second click opens the menu");
+    assert_eq!(menu_rows(&window), 7, "the second click opens the menu");
     let column = tool_button(&window, Action::Rect).rect();
     let rows: Vec<Rect> = ROWS
         .iter()
@@ -240,7 +249,7 @@ fn open_menu_again(window: &mut Window) {
     if menu_rows(window) == 0 {
         click_rect(window);
     }
-    assert_eq!(menu_rows(window), 6);
+    assert_eq!(menu_rows(window), 7);
 }
 
 /// The glyph images the last frame drew inside `area`.
@@ -272,7 +281,7 @@ fn each_style_row_paints_its_frame_with_the_glyphs_of_the_drawings_font() {
         let mut window = window_in(font.clone());
         open_menu(&mut window);
         send(&mut window, [Event::PointerGone]);
-        for (name, painted) in ROWS[1..].iter().zip(painted) {
+        for (name, painted) in ROWS[2..].iter().zip(painted) {
             let rect = row(&window, name).unwrap().rect();
             let square = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
             let glyphs = glyphs_in(&window, square);
@@ -328,7 +337,7 @@ fn bracket(window: &mut Window, key: Key, typed: &str) {
 fn the_brush_group_shows_the_tip_for_the_pencil_and_the_thickness_for_the_shapes() {
     let mut window = window();
     assert!(brush_button(&window).accesskit_node().label().is_some());
-    for action in [Action::Line, Action::Rect, Action::Ellipse] {
+    for action in [Action::Rect, Action::Ellipse] {
         window.state_mut().perform(action);
         window.run();
         let button = thickness_button(&window);
@@ -386,7 +395,7 @@ fn a_shape_on_the_left_leads_the_group_over_a_pencil_on_the_right_and_the_right_
             .session
             .set_right_tool(Tool::Pencil)
     );
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Rect);
     window.run();
     bracket(&mut window, Key::CloseBracket, "]");
     assert_eq!(thickness(&window), 2, "the left shape leads");

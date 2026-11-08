@@ -28,7 +28,6 @@ pub enum Action {
     ZoomFit,
     Pencil,
     Eraser,
-    Line,
     Rect,
     BoxTool,
     Ellipse,
@@ -44,6 +43,9 @@ pub enum Action {
     ReferenceTool,
     MoveLayerTool,
     SwapColors,
+    ScreenPicker,
+    ColorToGlyph,
+    ColorToBackground,
     ToggleReference,
     SmallerBrush,
     LargerBrush,
@@ -51,8 +53,14 @@ pub enum Action {
     FlipVertical,
     RotateRight,
     RotateLeft,
+    /// Opens the help menu.
     Help,
     Settings,
+    // The entries of the help menu: each one an action, so a key can reach it directly.
+    Shortcuts,
+    WhatsNew,
+    Website,
+    About,
     PlayPause,
     PreviousFrame,
     NextFrame,
@@ -118,7 +126,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 65] = [
+    pub const ALL: [Action; 71] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -137,7 +145,6 @@ impl Action {
         Self::ZoomFit,
         Self::Pencil,
         Self::Eraser,
-        Self::Line,
         Self::Rect,
         Self::BoxTool,
         Self::Ellipse,
@@ -153,6 +160,9 @@ impl Action {
         Self::ReferenceTool,
         Self::MoveLayerTool,
         Self::SwapColors,
+        Self::ScreenPicker,
+        Self::ColorToGlyph,
+        Self::ColorToBackground,
         Self::ToggleReference,
         Self::SmallerBrush,
         Self::LargerBrush,
@@ -162,6 +172,10 @@ impl Action {
         Self::RotateLeft,
         Self::Help,
         Self::Settings,
+        Self::Shortcuts,
+        Self::WhatsNew,
+        Self::Website,
+        Self::About,
         Self::PlayPause,
         Self::PreviousFrame,
         Self::NextFrame,
@@ -207,7 +221,6 @@ impl Action {
             Self::ZoomFit => ShortcutText::ActionZoomFit,
             Self::Pencil => ShortcutText::ActionPencil,
             Self::Eraser => ShortcutText::ActionEraser,
-            Self::Line => ShortcutText::ActionLine,
             Self::Rect => ShortcutText::ActionRect,
             Self::BoxTool => ShortcutText::ActionBox,
             Self::Ellipse => ShortcutText::ActionEllipse,
@@ -223,6 +236,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::MoveLayerTool => return LayerText::ToolMoveLayer.to_string(),
             Self::SwapColors => ShortcutText::ActionSwapColors,
+            Self::ScreenPicker => ShortcutText::ActionScreenPicker,
+            Self::ColorToGlyph => ShortcutText::ActionColorToGlyph,
+            Self::ColorToBackground => ShortcutText::ActionColorToBackground,
             Self::ToggleReference => ShortcutText::ActionToggleReference,
             // The brush stepper of the tool options says the same words.
             Self::SmallerBrush => return ToolText::BrushSmaller.to_string(),
@@ -233,6 +249,10 @@ impl Action {
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::Shortcuts => ShortcutText::ActionShortcuts,
+            Self::WhatsNew => ShortcutText::ActionWhatsNew,
+            Self::Website => ShortcutText::ActionWebsite,
+            Self::About => ShortcutText::ActionAbout,
             Self::PlayPause => ShortcutText::ActionPlayPause,
             Self::PreviousFrame => ShortcutText::ActionPreviousFrame,
             Self::NextFrame => ShortcutText::ActionNextFrame,
@@ -280,7 +300,6 @@ impl Action {
             Self::ZoomFit => ShortcutText::WhatZoomFit,
             Self::Pencil => ShortcutText::WhatPencil,
             Self::Eraser => ShortcutText::WhatEraser,
-            Self::Line => ShortcutText::WhatLine,
             Self::Rect => ShortcutText::WhatRect,
             Self::BoxTool => ShortcutText::WhatBoxTool,
             Self::Ellipse => ShortcutText::WhatEllipse,
@@ -296,6 +315,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::WhatReferenceTool,
             Self::MoveLayerTool => ShortcutText::WhatMoveLayerTool,
             Self::SwapColors => ShortcutText::WhatSwapColors,
+            Self::ScreenPicker => ShortcutText::WhatScreenPicker,
+            Self::ColorToGlyph => ShortcutText::WhatColorToGlyph,
+            Self::ColorToBackground => ShortcutText::WhatColorToBackground,
             Self::ToggleReference => ShortcutText::WhatToggleReference,
             Self::SmallerBrush => ShortcutText::WhatSmallerBrush,
             Self::LargerBrush => ShortcutText::WhatLargerBrush,
@@ -305,6 +327,10 @@ impl Action {
             Self::RotateLeft => ShortcutText::WhatRotateLeft,
             Self::Help => ShortcutText::WhatHelp,
             Self::Settings => ShortcutText::WhatSettings,
+            Self::Shortcuts => ShortcutText::WhatShortcuts,
+            Self::WhatsNew => ShortcutText::WhatWhatsNew,
+            Self::Website => ShortcutText::WhatWebsite,
+            Self::About => ShortcutText::WhatAbout,
             Self::PlayPause => ShortcutText::WhatPlayPause,
             Self::PreviousFrame => ShortcutText::WhatPreviousFrame,
             Self::NextFrame => ShortcutText::WhatNextFrame,
@@ -361,7 +387,6 @@ impl Action {
             Self::ZoomFit => plain(Key::F),
             Self::Pencil => plain(Key::B),
             Self::Eraser => plain(Key::E),
-            Self::Line => plain(Key::L),
             Self::Rect => plain(Key::U),
             Self::BoxTool => plain(Key::K),
             Self::Ellipse => plain(Key::O),
@@ -377,6 +402,11 @@ impl Action {
             Self::ReferenceTool => plain(Key::P),
             Self::MoveLayerTool => plain(Key::V),
             Self::SwapColors => plain(Key::X),
+            // I picks in the drawing; with Ctrl, anywhere on the screen.
+            Self::ScreenPicker => ctrl(Key::I),
+            // C for the color of the glyph, B for the background.
+            Self::ColorToGlyph => shift(Key::C),
+            Self::ColorToBackground => shift(Key::B),
             Self::ToggleReference => plain(Key::H),
             Self::SmallerBrush => plain(Key::OpenBracket),
             Self::LargerBrush => plain(Key::CloseBracket),
@@ -385,6 +415,7 @@ impl Action {
             Self::RotateRight => shift(Key::R),
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
+            Self::Shortcuts | Self::WhatsNew | Self::Website | Self::About => None,
             Self::Settings => ctrl(Key::Comma),
             Self::PlayPause => plain(Key::Space),
             Self::PreviousFrame => ctrl(Key::ArrowLeft),
@@ -418,7 +449,6 @@ impl Action {
         match self {
             Self::Pencil => Some(Tool::Pencil),
             Self::Eraser => Some(Tool::Eraser),
-            Self::Line => Some(Tool::Line),
             Self::Rect | Self::BoxTool => Some(Tool::Rect),
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
@@ -779,19 +809,13 @@ mod tests {
         assert_eq!(rebind(Action::Help, f2), Ok(()));
         assert_eq!(resolve(Key::F2, Modifiers::NONE), Some(Action::Help));
         assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
-        assert_eq!(
-            Action::Help.tip(),
-            "Shortcuts and credits: every key and the credits (F2)"
-        );
+        assert_eq!(Action::Help.tip(), "Help: opens the help menu (F2)");
         assert!(belongs_to_page(Key::F2, Modifiers::NONE, false));
         assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
         // A key another action has is refused; none at all is allowed.
         assert_eq!(rebind(Action::Help, ctrl(Key::S)), Err(Action::Save));
         assert_eq!(rebind(Action::Help, None), Ok(()));
-        assert_eq!(
-            Action::Help.tip(),
-            "Shortcuts and credits: every key and the credits"
-        );
+        assert_eq!(Action::Help.tip(), "Help: opens the help menu");
         reset_bindings();
         assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
     }
@@ -812,7 +836,6 @@ mod tests {
         for tool in [
             Tool::Pencil,
             Tool::Eraser,
-            Tool::Line,
             Tool::Rect,
             Tool::Ellipse,
             Tool::Fill,
@@ -833,7 +856,10 @@ mod tests {
         assert_eq!(resolve(Key::Z, Modifiers::NONE), None);
         assert_eq!(resolve(Key::B, Modifiers::NONE), Some(Action::Pencil));
         assert_eq!(resolve(Key::B, Modifiers::COMMAND), None);
-        assert_eq!(resolve(Key::B, Modifiers::SHIFT), None);
+        assert_eq!(
+            resolve(Key::B, Modifiers::SHIFT),
+            Some(Action::ColorToBackground)
+        );
         assert_eq!(resolve(Key::B, Modifiers::ALT), None);
         assert_eq!(resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -1011,10 +1037,7 @@ mod tests {
             "Pencil: paints the brush cell by cell (B)",
             "no Ctrl to rename"
         );
-        assert_eq!(
-            mac.tip(Action::Help),
-            "Shortcuts and credits: every key and the credits (F1)"
-        );
+        assert_eq!(mac.tip(Action::Help), "Help: opens the help menu (F1)");
         let page = Keyboard {
             browser: true,
             mac: true,
@@ -1037,8 +1060,8 @@ mod tests {
             assert_eq!(resolve(key, Modifiers::SHIFT), Some(action), "{key:?}");
             assert_eq!(action.turn(), Some(turn), "{action:?}");
         }
-        // Shift+L turns, L alone is the Line tool, and R alone is nothing.
-        assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
+        // Shift+L turns; L and R alone are nothing.
+        assert_eq!(resolve(Key::L, Modifiers::NONE), None);
         assert_eq!(resolve(Key::R, Modifiers::NONE), None);
         // H alone shows or hides the reference.
         assert_eq!(
@@ -1063,7 +1086,6 @@ mod tests {
             "Rotate left: turns the selection a quarter counterclockwise (Shift+L)"
         );
         assert_eq!(Action::Copy.turn(), None);
-        assert_eq!(Action::Line.turn(), None);
         // A page leaves a Shift+letter to the browser, like every plain character.
         assert!(!belongs_to_page(Key::H, Modifiers::SHIFT, true));
     }
@@ -1108,6 +1130,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
+        assert_eq!(Action::ALL.len(), 71);
     }
 
     #[test]

@@ -1048,7 +1048,7 @@ fn the_importing_dialog_is_painted_before_the_image_is_read() {
             .ctx
             .all_styles_mut(|style| style.animation_time = fade);
         if after_another {
-            window.state_mut().perform(Action::Help);
+            window.state_mut().perform(Action::Shortcuts);
             window.run();
             press(&mut window, "Close");
             assert!(window.state().dialog.is_none());

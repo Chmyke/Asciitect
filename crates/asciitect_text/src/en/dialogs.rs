@@ -109,5 +109,9 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::Timeline => "Timeline".into(),
         D::Credits => "Credits".into(),
         D::AppVersion { version } => format!("Asciitect {version}").into(),
+        D::ReleaseTitle { version, date } => format!("{version} · {date}").into(),
+        D::ReleaseNew => "New".into(),
+        D::ReleaseFixed => "Fixed".into(),
+        D::ReleaseQuiet => "No visible change".into(),
     }
 }

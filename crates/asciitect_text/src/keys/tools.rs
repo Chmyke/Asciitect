@@ -22,6 +22,12 @@ pub enum ToolText {
     GestureAddToSelectionHow,
     GestureRemoveFromSelection,
     GestureRemoveFromSelectionHow,
+    GestureStraightLine,
+    GestureStraightLineHow,
+    GestureStraightStroke,
+    GestureStraightStrokeHow,
+    GestureSquareShape,
+    GestureSquareShapeHow,
     GestureCancel,
     GestureCancelHow,
     GestureNewLine,
@@ -52,6 +58,15 @@ pub enum ToolText {
     SwatchTip {
         hex: String,
     },
+    // The loupe of the screen eyedropper: how to pick, and the key that sends the color to a
+    // well, one line each.
+    ScreenPickHint {
+        esc: String,
+    },
+    ScreenPickToWell {
+        key: String,
+        well: String,
+    },
     // The color picker.
     SaturationAndValue,
     Hue,
@@ -70,7 +85,7 @@ pub enum ToolText {
     BrushSmallest,
     BrushLargest,
     TipBrushGreyed,
-    // The same group for Line, Rectangle and Ellipse: their thickness.
+    // The same group for Rectangle and Ellipse: their thickness.
     Thickness {
         size: u8,
     },
@@ -145,6 +160,8 @@ pub enum ToolText {
     // The tool buttons and the right-click tool.
     RightBadge,
     RightTipSet,
+    /// The lines of the tooltips of the pencil and the eraser that tell how Shift draws straight.
+    StraightTip,
     RightTipIs,
     RightTipNever,
     /// The line of the tooltip of a button with variants that names all the others, each with

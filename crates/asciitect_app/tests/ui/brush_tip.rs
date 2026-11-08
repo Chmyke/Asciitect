@@ -742,7 +742,7 @@ fn a_bracket_typed_in_the_size_field_stays_out_and_sets_nothing() {
 #[test]
 fn the_shortcuts_window_lists_both_actions_and_the_search_for_brush_finds_them() {
     let mut window = window();
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
     window.get_by_role_and_label(Role::Label, "Smaller brush");
     window.get_by_role_and_label(Role::Label, "Larger brush");

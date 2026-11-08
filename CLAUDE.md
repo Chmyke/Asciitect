@@ -231,7 +231,7 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    (il est dans le titre), titre « Colors », phrase de couleur ; « Fonts… » sur la ligne du compte
    des glyphes ; éditeur de glyphe sans titre, glyphe à gauche et boutons à sa droite. Reste
    proposé, non fait : la ligne d'onglets (part avec le chantier 12b).
-   **Suite faite le 2026-11-08 (version 0.1.17)**, décisions de Mickaël (planche
+   **Suite faite le 2026-11-08 (version 0.1.19)**, décisions de Mickaël (planche
    `docs/maquettes/une-ligne/planche.png`, A1 et B1) : les catégories de glyphes tiennent sur une
    ligne, chaque onglet montrant un glyphe de sa catégorie dans la police du document (horloge
    pour Recent, grille pour All), son nom en info-bulle et en tête de planche ; pas de menu. La
