@@ -109,8 +109,8 @@ fn rows(ui: &mut Ui, keys: Keyboard, selected: &mut usize) -> Option<Action> {
     let shortcuts: Vec<String> = ENTRIES
         .iter()
         .map(|&action| {
-            keys.binding(action)
-                .map(|binding| keys.describe(binding))
+            keys.first_key(action)
+                .map(crate::shortcuts::describe)
                 .unwrap_or_default()
         })
         .collect();

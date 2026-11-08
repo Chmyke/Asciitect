@@ -117,6 +117,33 @@ pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> Vec<usize> {
     )
 }
 
+/// Starts the playback from the current frame, or stops it when it plays; `now` is the time
+/// of the frame.
+pub(crate) fn toggle_play(editor: &mut Editor, panel: &mut AnimationPanel, now: f64) {
+    if panel.playback.is_playing() {
+        panel.playback.stop();
+    } else {
+        editor.session.finish_cel_edit();
+        panel.revision = editor.session.revision();
+        panel.selection = FrameSelection::single();
+        panel
+            .playback
+            .start(now, editor.session.frame(), editor.session.doc().frames());
+    }
+}
+
+/// Shows or hides the onion skin.
+pub(crate) fn toggle_onion(panel: &mut AnimationPanel) {
+    panel.onion = !panel.onion;
+}
+
+/// Makes `frame` the current frame, alone, and stops the playback.
+pub(crate) fn go_to(editor: &mut Editor, panel: &mut AnimationPanel, frame: usize) {
+    panel.playback.stop();
+    panel.selection = FrameSelection::single();
+    editor.session.set_frame(frame);
+}
+
 fn playback(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     button(
         ui,
@@ -317,7 +344,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
     let count = editor.session.doc().frames().len();
     let many = picked.len() > 1;
-    button(ui, editor, panel, Icon::AddFrame, Action::AddFrame, None);
+    button(ui, editor, panel, Icon::AddFrame, Action::NewFrame, None);
     let duplicate = many.then_some(TimelineText::WhatDuplicatePicked);
     button(
         ui,

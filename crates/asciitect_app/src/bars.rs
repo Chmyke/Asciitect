@@ -205,7 +205,12 @@ fn view_group(ui: &mut Ui, editor: &Editor, surface: &mut Surface) -> Option<Act
                 Action::Transparency,
                 &mut surface.transparency,
             ),
-            (Icon::Grid, BarText::Grid, Action::Grid, &mut surface.grid),
+            (
+                Icon::Grid,
+                BarText::Grid,
+                Action::ToggleGrid,
+                &mut surface.grid,
+            ),
         ] {
             let name = name.show();
             let tip = keyboard.tip_as(action, &name, &action.what());
@@ -275,7 +280,7 @@ fn messages(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<
         ui.separator();
         let keys = Keyboard::of(ui.ctx());
         let undo = keys
-            .binding(Action::Undo)
+            .first_key(Action::Undo)
             .map(|binding| keys.describe(binding))
             .unwrap_or_default();
         ui.weak(BarText::CroppedUndoRestores { undo }.to_string());

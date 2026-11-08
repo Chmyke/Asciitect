@@ -53,6 +53,7 @@ impl App {
         self.panels.workshop.remember(prefs.convert.clone());
         self.panels.filters.remember(prefs.filters.clone());
         self.language = prefs.language.clone();
+        crate::shortcuts::apply(&prefs.shortcuts);
         self.keeper = Keeper::new(prefs, store);
         self
     }
@@ -140,6 +141,7 @@ impl App {
                 .remembered_now(&self.editor.session.doc().font),
             filters: self.panels.filters.kept().clone(),
             language: self.language.clone(),
+            shortcuts: crate::shortcuts::overrides(),
         }
     }
 

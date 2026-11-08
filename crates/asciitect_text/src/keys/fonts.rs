@@ -99,6 +99,12 @@ pub enum FontsText {
     /// The name of the button that clears the brush glyph.
     NoGlyph,
     NoGlyphHint,
+    /// The title of the bubble that takes the character of the glyph to paint with.
+    TypeAGlyph,
+    /// The bubble found no glyph in the font for the character typed.
+    NoGlyphForChar {
+        c: char,
+    },
     /// The name of a glyph button: `label` is its character, else its id.
     GlyphName {
         label: String,

@@ -46,11 +46,22 @@ pub struct Request {
     pub keys: [Option<Binding>; 2],
 }
 
+/// The first key of `action` the loupe can hear: a key or a digit. A typed sign depends on the
+/// layout and never reaches the loupe, so a sign in the first slot leaves the second its turn.
+fn usable_key(keyboard: Keyboard, action: Action) -> Option<Binding> {
+    keyboard
+        .keys(action)
+        .into_iter()
+        .flatten()
+        .find(|binding| !matches!(binding, Binding::Char(_)))
+}
+
 impl Request {
     /// The request of the window drawn in `ctx`: its keys and texts as they are now.
     pub fn of(ctx: &Context) -> Self {
         let keyboard = Keyboard::of(ctx);
-        let keys = [Action::ColorToGlyph, Action::ColorToBackground].map(|a| keyboard.binding(a));
+        let keys =
+            [Action::ColorToGlyph, Action::ColorToBackground].map(|a| usable_key(keyboard, a));
         let mut hints = vec![
             ToolText::ScreenPickHint {
                 esc: ShortcutText::KeyEsc.to_string(),
@@ -173,7 +184,7 @@ mod tests {
     fn the_loupe_names_the_keys_in_force_and_leaves_out_a_well_without_one() {
         let ctx = Context::default();
         let request = Request::of(&ctx);
-        assert_eq!(request.keys[0], Action::ColorToGlyph.binding());
+        assert_eq!(request.keys[0], Action::ColorToGlyph.keys()[0]);
         assert_eq!(request.hints.len(), 3, "{:?}", request.hints);
         assert!(
             request.hints[1].starts_with("Shift+C"),
@@ -185,11 +196,24 @@ mod tests {
             "{:?}",
             request.hints
         );
-        crate::shortcuts::rebind(Action::ColorToBackground, None).unwrap();
+        crate::shortcuts::assign(Action::ColorToBackground, 0, None).unwrap();
         let request = Request::of(&ctx);
         crate::shortcuts::reset_bindings();
         assert_eq!(request.keys[1], None);
         assert_eq!(request.hints.len(), 2, "{:?}", request.hints);
+        // A sign in the first slot cannot reach the loupe: the key of the second one is told.
+        let sign = Binding::Char('<');
+        crate::shortcuts::take(Action::ColorToGlyph, 0, sign);
+        let key = Binding::Key {
+            key: eframe::egui::Key::F7,
+            command: false,
+            shift: false,
+        };
+        crate::shortcuts::take(Action::ColorToGlyph, 1, key);
+        let request = Request::of(&ctx);
+        crate::shortcuts::reset_bindings();
+        assert_eq!(request.keys[0], Some(key));
+        assert!(request.hints[1].starts_with("F7"), "{:?}", request.hints);
     }
 
     #[test]

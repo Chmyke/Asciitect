@@ -94,8 +94,11 @@ fn window_in(font: asciitect_core::Font) -> Window {
 
 /// Opens the menu of the Shapes button, choosing the rectangle first.
 fn open_menu(window: &mut Window) {
-    window.state_mut().perform(Action::Rect);
-    window.run();
+    // The key of a group already in use steps to its next variant: choose Rect only once.
+    if session(window).tool != Tool::Rect {
+        window.state_mut().perform(Action::Rect);
+        window.run();
+    }
     click_rect(window);
     assert_eq!(menu_rows(window), 7, "the menu opens");
 }

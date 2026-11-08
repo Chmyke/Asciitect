@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.22 · 2026-11-08
+
+- **New** · Everything works from the keyboard now: arrows move a cell cursor, Enter draws, C then a typed character picks a glyph, and number keys pick colours and Shift+number the backgrounds.
+- **New** · Every shortcut can be changed, with two keys per action; if a key is already taken, Asciitect tells you who has it and offers to take it over.
+- **New** · The shortcuts window is now one big sheet that shows everything at once, with a search field and a Customize button.
+
 ## 0.1.21 · 2026-11-08
 
 - **New** · Hide or lock a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.

@@ -16,6 +16,7 @@ use asciitect_core::{
 use crate::animation::{DurationUnit, OnionSpan};
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::{DEFAULT_LAYERS_HEIGHT, DEFAULT_TIMELINE_HEIGHT};
+use crate::shortcuts::{Action, Binding, Overrides};
 use crate::workshop::{Remembered, chars_of, code_points};
 
 /// Seconds without a change before the settings are stored: a window being dragged is not
@@ -85,6 +86,8 @@ pub struct Preferences {
     /// The code of the language of the interface, as stored: `None` until one is chosen or
     /// found, and kept as written when a later version wrote a code this one does not know.
     pub language: Option<String>,
+    /// The actions whose keys the person changed (`shortcut <id> <key>|<other key>`).
+    pub shortcuts: Overrides,
 }
 
 impl Default for Preferences {
@@ -118,6 +121,7 @@ impl Default for Preferences {
             convert: Remembered::default(),
             filters: crate::filters::Kept::default(),
             language: None,
+            shortcuts: Overrides::default(),
         }
     }
 }
@@ -179,6 +183,10 @@ impl Preferences {
         if let Some(code) = &self.language {
             out.push_str(&format!("language {code}\n")); // text-ok
         }
+        for (action, slots) in &self.shortcuts.0 {
+            let [first, second] = slots.map(|slot| slot.map_or("-".to_owned(), Binding::to_text)); // text-ok
+            out.push_str(&format!("shortcut {} {first}|{second}\n", action.id())); // text-ok
+        }
         out
     }
 
@@ -227,6 +235,7 @@ impl Preferences {
                 "duration-unit" => keep(&mut prefs.duration_unit, unit_of(value)),   // text-ok
                 key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
                 key if key.starts_with("filter-") => prefs.filters.read(key, value), // text-ok
+                "shortcut" => prefs.shortcuts.0.extend(shortcut_of(value)),          // text-ok
                 // text-ok: a key of the file
                 "language" if !value.trim().is_empty() => {
                     prefs.language = Some(value.trim().to_owned());
@@ -287,6 +296,17 @@ pub fn observe(
     } else {
         last
     }
+}
+
+/// An action and its two keys from `<id> <key>|<other key>`, an empty slot written "-".
+fn shortcut_of(value: &str) -> Option<(Action, [Option<Binding>; 2])> {
+    let (id, keys) = value.split_once(' ')?;
+    let (first, second) = keys.trim().split_once('|')?;
+    let slot = |text: &str| match text {
+        "-" => Some(None), // text-ok
+        text => Binding::from_text(text).map(Some),
+    };
+    Some((Action::of_id(id)?, [slot(first)?, slot(second)?]))
 }
 
 /// Stores `value` when it was readable.
@@ -730,6 +750,7 @@ mod tests {
                 kept
             },
             language: Some("fr".to_owned()),
+            shortcuts: Overrides::default(),
         }
     }
 
@@ -1337,6 +1358,97 @@ mod tests {
         let under_a_file = FileStore::new(path.join("nothing.txt"));
         assert!(!under_a_file.write("text\n"));
         assert_eq!(under_a_file.read(), None);
+    }
+
+    fn shortcut_prefs() -> Preferences {
+        use crate::shortcuts::{Action, Binding};
+        use eframe::egui::Key;
+        Preferences {
+            shortcuts: Overrides(vec![
+                (
+                    Action::ToggleGrid,
+                    [
+                        Some(Binding::Key {
+                            key: Key::F9,
+                            command: false,
+                            shift: false,
+                        }),
+                        None,
+                    ],
+                ),
+                (
+                    Action::Redo,
+                    [
+                        None,
+                        Some(Binding::Key {
+                            key: Key::Z,
+                            command: true,
+                            shift: true,
+                        }),
+                    ],
+                ),
+            ]),
+            ..Preferences::default()
+        }
+    }
+
+    #[test]
+    fn shortcut_lines_round_trip() {
+        let prefs = shortcut_prefs();
+        let text = prefs.to_text();
+        assert!(text.contains("shortcut toggle-grid f9|-\n"), "{text}");
+        assert!(text.contains("shortcut redo -|ctrl+shift+z\n"), "{text}");
+        assert_eq!(Preferences::from_text(&text), prefs);
+    }
+
+    #[test]
+    fn bar_and_space_signs_survive_the_file() {
+        use crate::shortcuts::{Action, Binding};
+        for sign in ['|', ' '] {
+            for slots in [
+                [Some(Binding::Char(sign)), None],
+                [None, Some(Binding::Char(sign))],
+                [Some(Binding::Char(sign)), Some(Binding::Char('#'))],
+            ] {
+                let prefs = Preferences {
+                    shortcuts: Overrides(vec![(Action::ToggleGrid, slots)]),
+                    ..Preferences::default()
+                };
+                let text = prefs.to_text();
+                assert_eq!(Preferences::from_text(&text), prefs, "{text:?}");
+            }
+        }
+        let ambiguous = "asciitect-preferences 1
+shortcut toggle-grid f9|f8|f7
+";
+        assert!(Preferences::from_text(ambiguous).shortcuts.0.is_empty());
+    }
+
+    #[test]
+    fn bad_shortcut_lines_are_ignored() {
+        use crate::shortcuts::{self, Action};
+        let text = "asciitect-preferences 1\n\
+            shortcut nope f9|-\n\
+            shortcut redo ??|-\n\
+            shortcut redo f9\n\
+            shortcut fill b|-\n";
+        let prefs = Preferences::from_text(text);
+        // Only the lines that parse are kept; the one that takes a held key is dropped by apply.
+        assert_eq!(prefs.shortcuts.0.len(), 1);
+        shortcuts::apply(&prefs.shortcuts);
+        assert_eq!(Action::Fill.keys(), Action::Fill.default_keys());
+        assert_eq!(Action::Pencil.keys(), Action::Pencil.default_keys());
+        shortcuts::reset_bindings();
+    }
+
+    #[test]
+    fn a_file_without_shortcuts_gives_the_defaults() {
+        use crate::shortcuts;
+        let prefs = Preferences::from_text("asciitect-preferences 1\ngrid 1\n");
+        assert_eq!(prefs.shortcuts, Overrides::default());
+        shortcuts::apply(&prefs.shortcuts);
+        assert!(shortcuts::overrides().0.is_empty());
+        assert_eq!(Preferences::default().shortcuts, Overrides::default());
     }
 
     #[test]

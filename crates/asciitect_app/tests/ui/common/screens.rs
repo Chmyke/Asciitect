@@ -4,8 +4,9 @@
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{Document, Reference};
-use asciitect_text::{EffectText, LayerText, Phrase, ToolText};
+use asciitect_text::{EffectText, LayerText, Phrase, ShortcutText, ToolText};
 use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Key};
 use egui_kittest::kittest::Queryable;
 
 use super::Window;
@@ -103,6 +104,25 @@ pub fn screens() -> Vec<Screen> {
         ),
         ("help menu", tool(Action::Help)),
         ("shortcuts", tool(Action::Shortcuts)),
+        // The page of the sheet that lists the gestures of the mouse.
+        (
+            "shortcuts, mouse page",
+            Box::new(|window: &mut Window| {
+                window.state_mut().perform(Action::Shortcuts);
+                window.run();
+                press_button(window, &ShortcutText::SheetMouse.show());
+            }),
+        ),
+        // The glyph bubble with the line for a character the font does not have.
+        (
+            "glyph bubble, missing glyph",
+            Box::new(|window: &mut Window| {
+                window.key_press(Key::C);
+                window.run();
+                window.event(Event::Text("\u{6f22}".to_owned()));
+                window.run();
+            }),
+        ),
         ("whats new", tool(Action::WhatsNew)),
         ("about", tool(Action::About)),
         ("settings", tool(Action::Settings)),

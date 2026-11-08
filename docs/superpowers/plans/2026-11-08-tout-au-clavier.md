@@ -440,3 +440,55 @@ scroll.
   sheet and editor at 880 × 560 in both languages, C bubble, drawing a rectangle with Enter on
   AZERTY, a changed key after restart, the page) and update `CLAUDE.md`; commit
   `feat: everything by keyboard (0.1.x)`.
+
+## État
+
+**Fait le 2026-11-08**, version 0.1.21, branche `tout-au-clavier` (main fusionné deux fois : menu d'aide, puis mode dessin). Verdict : `verify.ps1` PASS (tous les tests, clippy, contrôles du projet, banc Edge « ALL CHECKS PASSED » ; Linux non lancé, c'est `-Linux` sur le Pi). Premier passage : seul le nouveau scénario du banc échouait (il rechargeait avant l'écriture des réglages, une seconde après le changement) ; corrigé en attendant l'écriture.
+
+Ce qui existe : table de raccourcis à deux touches par action (trois sortes de liaison), enregistrée dans les préférences ; curseur de case aux flèches, Entrée appuie et relâche ; bulle de glyphe sur C ; touches de couleurs, d'images et de calques ; éditeur de raccourcis (touche prise : prévenir et proposer) ; feuille F1 à quatre colonnes avec page Souris ; test `no_mouse` (un dessin sans aucun événement de souris) et scénario du banc `a changed shortcut survives a reload`.
+
+### Décisions prises seul (choix, raison, comment annuler)
+
+- Défauts de ZoomOut `[Moins, aucune]` : la règle des chiffres par position garde le 6 de l'AZERTY comme couleur, et le moins du pavé envoie déjà Moins. Coût si faux : un défaut à ajouter.
+- `CustomizeShortcuts` reste une branche vide jusqu'à la tâche 7, qui l'ouvre. Coût : aucun.
+- LoopPlayback prend Maj+P (Maj+Espace va à Lecture) : un test exige une touche sur chaque bouton, et P seul est l'outil de référence. Coût : un défaut à changer.
+- Les boutons Image précédente et suivante s'arrêtent aux bouts (grisés), comme les touches : une action, un comportement. Coût : Mickaël perd le bouclage sur les boutons, à rétablir en ne limitant que les touches.
+- Main fusionné avant la tâche 6 (colors.rs et glyphs.rs avaient bougé). Coût : aucun.
+- Les A1 de Mickaël sur main l'emportent sur mes choix de spec : ColorToGlyph Maj+C, ColorToBackground Maj+B, ScreenPicker Ctrl+I, ToggleGrid Maj+G (Ctrl+G dans la spec), ReferencePanel Maj+I ; l'outil Ligne a disparu. Coût : des défauts à remettre.
+- GlyphWindow vaut Maj+K (Maj+T est à Transparence, aucune mnémonique libre) ; la bulle C reste le chemin principal. Coût : un défaut.
+- Lecture reste Maj+Espace et images `,` `.` (spec validée) plutôt que Espace et Ctrl+flèches de main : Espace seul sert aussi au déplacement. Coût : des défauts à changer.
+- La boucle de U suit l'ordre du bouton des formes : Rectangle, Ellipse, Boîte (main a fait de l'Ellipse une variante de ce bouton). Coût : une boucle à changer.
+- Un conflit dérivé garde « Use it here », mais la ligne nomme chaque touche reprise et à qui. Coût : refuser les conflits dérivés.
+- Flèches haut et bas de l'éditeur déplacent le focus entre les lignes (même colonne) : sans cela, environ 120 arrêts de Tab. Coût : un peu de code en moins.
+- Après la fusion 2, F1 ouvre le menu d'aide de main et `?` ouvre directement la feuille ; la feuille perd son bouton Crédits (ils sont dans À propos). Coût : un défaut et un bouton.
+- La feuille cache les entrées du menu d'aide sans touche (quatre lignes sans touche débordaient la feuille sans défilement à 880 x 560) ; elles reviennent dès qu'elles ont une touche. Coût : retirer le filtre et réduire la feuille.
+- Fusion 2 sans revue de tâche propre : la revue finale couvre la fusion. Coût : un défaut de fusion trouvé plus tard.
+- Les gestes de souris (canevas, calque, timeline, clic droit) ont leur page « Souris » derrière un bouton de la ligne de titre, et restent cherchables. Coût : un bouton à retirer.
+- La ligne de conflit s'ouvre sous la ligne et pousse les suivantes (geste de l'utilisateur, pas un survol), comme sur la planche validée. Coût : une place réservée à ajouter.
+- La grille de la bulle suit l'ordre de la planche de la police du document, pas l'ordre des identifiants. Coût : l'ordre de la grille.
+- Pendant la saisie de l'outil Texte, une touche imprimable réaffectée à un déplacement de curseur écrit son caractère ; seules les touches sans texte déplacent le curseur de texte. Coût : qui met ses déplacements sur des lettres ne les a pas pour déplacer le texte.
+- Les commits des sous-agents portent la ligne Co-Authored-By de leur propre modèle. Coût : le libellé.
+
+### Petits défauts connus, à ne pas oublier
+
+- Les infobulles n'affichent que la première touche présente d'une action.
+- Une touche de blanc (tabulation, U+00A0) liée comme caractère peut encore être rognée au rechargement.
+- Le décompte des touches « avalées » compte aussi les touches sans texte (flèches, Entrée) : un caractère tapé dans la même image qu'une flèche peut se perdre ; de même une flèche dans l'image d'un caractère ne déplace pas le curseur de texte.
+- Sur une page sans événement Text, une touche imprimable liée à un déplacement de curseur déplace le curseur de texte pendant la frappe.
+- Le curseur de case n'est pas recadré après un redimensionnement ou son annulation ; la vue le suit avec l'image précédente, donc un défilement peut manquer d'une image en répétition de touche.
+- Un contour bleu reste pendant que les flèches déplacent le curseur de texte.
+- Entrée sans curseur le pose et appuie aussitôt (nécessaire au Texte) ; Maj+Entrée rend Rectangle et Ellipse carrés.
+- Maj+0 (sans fond) arrête la lecture, pas Maj+1 à 9 ; Page haut et bas peuvent tomber sur une ligne de groupe.
+- Maj+Espace (lecture) se tait si un focus de Tab traîne.
+- Aucun test que la ligne focalisée de l'éditeur défile dans la vue ; la longue phrase de conflit française peut passer sur deux lignes (pas de test d'une ligne) ; la ligne « G is used by Fill. » ne dit pas que Fill perd G (comme la planche validée).
+- La page Souris n'a ni recherche propre ni cas steady ou french.
+- Les réglages (dont les touches changées) s'écrivent une seconde après le dernier changement ; sur la page, une fermeture dans cette seconde peut perdre la touche (le banc attend l'écriture avant de recharger).
+- Commentaire de `next_variant` trop long et qui cite encore la boîte parmi les choix propres.
+
+### À regarder à l'œil
+
+- La feuille F1 et l'éditeur à 880 x 560, en anglais et en français : rien coupé, rien qui bouge au survol.
+- La bulle de C : la grille, la touche sans caractère, le caractère absent de la police.
+- Un rectangle dessiné avec Entrée sur un clavier AZERTY (chiffres de la rangée du haut, Maj+chiffre pour les fonds).
+- Une touche changée dans l'éditeur, puis le logiciel relancé : elle est toujours là.
+- La page web : le même changement de touche, puis un rechargement (le banc le vérifie par l'image, pas à l'œil).

@@ -14,7 +14,9 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{BarText, CommonText, EffectText, LayerProperty, LayerText, Phrase, ToolText};
+use asciitect_text::{
+    BarText, CommonText, EffectText, LayerProperty, LayerText, Phrase, ShortcutText, ToolText,
+};
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -3019,5 +3021,188 @@ fn hovering_an_effect_row_moves_nothing() {
         window.get_by_role_and_label(Role::Button, &unfold).click();
         window.run();
         assert_still(&hover_moves(&mut window));
+    }
+}
+
+#[test]
+fn the_bubble_moves_nothing() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::C);
+            window.run();
+            assert!(window.state().panels.glyph_bubble.is_open());
+            // A character with no glyph shows its message in the line kept for it.
+            send(window, [Event::Text("漢".into())]);
+            send(
+                window,
+                [Event::Key {
+                    key: Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn the_mouse_page_of_the_shortcut_sheet_moves_nothing() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        let behind = places(&window);
+        window.state_mut().perform(Action::Shortcuts);
+        window.run();
+        window
+            .get_by_role_and_label(Role::Button, &ShortcutText::SheetMouse.show())
+            .click();
+        window.run();
+        assert_still(&hover_moves_except(&mut window, &behind));
+    }
+}
+
+/// The shortcut editor, opened on a window at `size`, its places and what lies behind it.
+fn shortcut_editor(size: eframe::egui::Vec2) -> (Window, BTreeMap<NodeId, (String, Rect)>) {
+    let mut window = window_at(size);
+    let behind = places(&window);
+    window.state_mut().perform(Action::CustomizeShortcuts);
+    window.run();
+    (window, behind)
+}
+
+#[test]
+fn hovering_a_button_of_the_shortcut_editor_moves_nothing() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, behind) = shortcut_editor(size);
+        // A few rows are enough (the search keeps the sweep short): the field, the chips and
+        // the footer are all in reach.
+        window.event(Event::Text("undo".into()));
+        window.run();
+        assert_still(&hover_moves_except(&mut window, &behind));
+    }
+}
+
+#[test]
+fn capturing_a_key_moves_nothing_in_the_shortcut_editor() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, _) = shortcut_editor(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            // A refused key says why in the place kept for it, then a key is given.
+            window.key_press(Key::Tab);
+            window.run();
+            window.key_press(Key::F9);
+            window.run();
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            window.key_press(Key::Escape);
+            window.run();
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            window.key_press(Key::Backspace);
+            window.run();
+        });
+        // The reset button of the row was greyed, then not: its name stays, its place too.
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn the_question_of_reset_all_moves_nothing() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, _) = shortcut_editor(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, "Reset all")
+                .click();
+            window.run();
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn the_offer_of_a_taken_key_moves_nothing_above_it_nor_outside_the_list() {
+    // G is the key of Fill; Shift+Right is the Shift variant of the key of Cursor right; F9 and
+    // Shift+F9 are held by two actions at once (the longest line).
+    for (size, press) in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])]
+        .into_iter()
+        .flat_map(|size| [Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT].map(|m| (size, m)))
+    {
+        asciitect_app::shortcuts::reset_bindings();
+        let (mut window, _) = shortcut_editor(size);
+        if press == Modifiers::ALT {
+            let f9 = asciitect_app::shortcuts::Binding::Key {
+                key: Key::F9,
+                command: false,
+                shift: false,
+            };
+            asciitect_app::shortcuts::take(Action::Eraser, 0, f9);
+            asciitect_app::shortcuts::take(Action::Fill, 0, f9.shifted().unwrap());
+            window.run();
+        }
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        let row = window
+            .get_by_role_and_label(Role::Button, "Pencil: Other key")
+            .rect();
+        let footer = ["Reset all", "Done"].map(|name| {
+            window
+                .get_by_role_and_label(Role::Button, name)
+                .accesskit_node()
+                .locate()
+                .0
+        });
+        window
+            .get_by_role_and_label(Role::Button, "Pencil: Other key")
+            .click();
+        window.run();
+        match press {
+            Modifiers::NONE => window.key_press(Key::G),
+            Modifiers::SHIFT => window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight),
+            _ => window.key_press(Key::F9),
+        }
+        window.run();
+        assert!(
+            window
+                .query_by_role_and_label(Role::Button, "Use it here")
+                .is_some(),
+            "no offer for {press:?} at {size:?}"
+        );
+        send(&mut window, [Event::PointerGone]);
+        let after = places(&window);
+        // The rows under the line go down by its height (the list scrolls to hold them); the
+        // search, the chips, the titles, the rows above and the footer stay where they were.
+        let found = moves_by(&before, &after, |name, was, now| {
+            let below = was.min.y >= row.max.y;
+            apart(was, now) && !below && !name.starts_with("ScrollBar")
+        });
+        assert_still(&found);
+        for id in footer {
+            assert!(
+                !apart(before[&id].1, after[&id].1),
+                "{} moved",
+                before[&id].0
+            );
+        }
+        // And the line goes away as it came.
+        window.get_by_role_and_label(Role::Button, "Cancel").click();
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        assert_still(&moves(&before, &places(&window)));
     }
 }

@@ -221,6 +221,31 @@ pub fn fit_to_window(window: &mut Window) {
     window.run();
 }
 
+/// The events a real keyboard sends for one press: the key (with the key it sits on, `physical`)
+/// and the text it types, if any.
+pub fn typed_key(
+    key: Key,
+    physical: Option<Key>,
+    modifiers: Modifiers,
+    text: Option<&str>,
+) -> Vec<Event> {
+    let mut events = vec![Event::Key {
+        key,
+        physical_key: physical,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }];
+    events.extend(text.map(|text| Event::Text(text.into())));
+    events
+}
+
+/// Feeds `events` to the window and runs one frame.
+pub fn play_events(window: &mut Window, events: Vec<Event>) {
+    window.input_mut().events.extend(events);
+    window.run();
+}
+
 /// Queues events, one frame each like a real mouse, and runs until the window is idle.
 pub fn send(window: &mut Window, events: impl IntoIterator<Item = Event>) {
     for event in events {

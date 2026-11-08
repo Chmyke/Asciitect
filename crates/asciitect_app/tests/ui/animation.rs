@@ -694,17 +694,20 @@ fn without_loop_playback_stops_on_the_last_frame() {
 }
 
 #[test]
-fn previous_and_next_frame_go_round_the_animation() {
+fn previous_and_next_frame_stop_at_the_ends_of_the_animation() {
     let mut w = window();
     press(&mut w, "Add frame");
     press(&mut w, "Add frame");
     assert_eq!(frame(&w), 2);
-    press(&mut w, "Next frame");
-    assert_eq!(frame(&w), 0, "after the last comes the first");
+    w.state_mut().perform(Action::NextFrame);
+    w.run();
+    assert_eq!(frame(&w), 2, "after the last comes nothing");
     press(&mut w, "Previous frame");
-    assert_eq!(frame(&w), 2, "before the first comes the last");
     press(&mut w, "Previous frame");
-    assert_eq!(frame(&w), 1);
+    assert_eq!(frame(&w), 0);
+    w.state_mut().perform(Action::PreviousFrame);
+    w.run();
+    assert_eq!(frame(&w), 0, "before the first comes nothing");
 }
 
 #[test]
@@ -1077,6 +1080,9 @@ fn the_help_lists_the_timeline_gestures() {
     let mut w = window();
     w.state_mut()
         .perform(asciitect_app::shortcuts::Action::Shortcuts);
+    w.run();
+    // The gestures are on the page behind the Mouse button.
+    w.get_by_role_and_label(Role::Button, "Mouse").click();
     w.run();
     for (what, how) in asciitect_app::animation::GESTURES {
         let (what, how) = (what.to_string(), how.to_string());

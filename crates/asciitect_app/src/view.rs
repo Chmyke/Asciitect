@@ -62,6 +62,25 @@ impl View {
     }
 }
 
+/// Scrolls the view just enough for `cell`, a screen rectangle of the drawing as it lies now,
+/// to be inside `area`; a cell larger than the area shows its top left corner.
+pub fn reveal(view: &mut View, area: Rect, image_px: Vec2, pixels_per_point: f32, cell: Rect) {
+    let shift = |low: f32, high: f32, area_low: f32, area_high: f32| {
+        if low < area_low {
+            area_low - low
+        } else if high > area_high {
+            -(high - area_high).min(low - area_low)
+        } else {
+            0.0
+        }
+    };
+    view.pan += Vec2::new(
+        shift(cell.min.x, cell.max.x, area.min.x, area.max.x),
+        shift(cell.min.y, cell.max.y, area.min.y, area.max.y),
+    );
+    view.clamp_pan(area.size(), image_px, pixels_per_point);
+}
+
 /// The nearest step of the zoom scale: a quarter, a half, then whole numbers.
 pub fn snap(zoom: f32) -> f32 {
     let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -405,6 +424,34 @@ mod tests {
         assert_eq!(zoom_label(0.5), "½×");
         assert_eq!(zoom_label(1.0), "1×");
         assert_eq!(zoom_label(12.0), "12×");
+    }
+
+    #[test]
+    fn revealing_a_cell_scrolls_just_enough() {
+        let mut view = View {
+            zoom: 8.0,
+            pan: Vec2::ZERO,
+        };
+        let cell = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(8.0, 16.0));
+        // Inside: nothing moves.
+        view.reveal_for_test(cell(150.0, 100.0));
+        assert_eq!(view.pan, Vec2::ZERO);
+        // Past the right and bottom edges (area is 100..500 x 50..350).
+        view.reveal_for_test(cell(496.0, 340.0));
+        assert_eq!(view.pan, vec2(-4.0, -6.0));
+        // Past the left and top edges.
+        let mut view = View {
+            zoom: 8.0,
+            pan: Vec2::ZERO,
+        };
+        view.reveal_for_test(cell(90.0, 40.0));
+        assert_eq!(view.pan, vec2(10.0, 10.0));
+    }
+
+    impl View {
+        fn reveal_for_test(&mut self, cell: Rect) {
+            reveal(self, area(), vec2(64.0, 32.0), 1.0, cell);
+        }
     }
 
     #[test]

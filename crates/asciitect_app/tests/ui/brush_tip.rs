@@ -744,19 +744,24 @@ fn the_shortcuts_window_lists_both_actions_and_the_search_for_brush_finds_them()
     let mut window = window();
     window.state_mut().perform(Action::Shortcuts);
     window.run();
-    window.get_by_role_and_label(Role::Label, "Smaller brush");
-    window.get_by_role_and_label(Role::Label, "Larger brush");
+    // The two actions share one line: the name of the pair and a key cap for each.
+    window.get_by_role_and_label(Role::Label, "Brush size");
     window.get_by_role_and_label(Role::Label, "[");
     window.get_by_role_and_label(Role::Label, "]");
     window.event(Event::Text("brush".into()));
     window.run();
-    window.get_by_role_and_label(Role::Label, "Smaller brush");
-    window.get_by_role_and_label(Role::Label, "Larger brush");
+    let dim: Vec<String> =
+        asciitect_app::shortcut_sheet::dimmed(asciitect_app::shortcuts::Keyboard::DESKTOP, "brush")
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
     assert!(
-        window
-            .query_by_role_and_label(Role::Label, "Undo")
-            .is_none(),
-        "the search filtered the rows"
+        !dim.contains(&"Brush size".to_owned()),
+        "the search finds the pair"
+    );
+    assert!(
+        dim.contains(&"Undo".to_owned()),
+        "the search dims the others"
     );
 }
 

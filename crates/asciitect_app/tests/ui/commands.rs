@@ -1,7 +1,7 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::shortcuts::{Action, Binding, rebind, reset_bindings};
+use asciitect_app::shortcuts::{Action, Binding, assign, reset_bindings};
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
@@ -294,15 +294,14 @@ fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
 
 #[test]
 fn space_on_a_focused_button_is_not_a_shortcut() {
-    // Space plays the animation by default; a key can be given to any action (`rebind`), here
-    // to one whose effect shows at once.
-    let space = Binding {
+    // Shift+Space plays the animation by default, and Space is free; a key can be given to any
+    // action (`assign`), here to one whose effect shows at once.
+    let space = Binding::Key {
         key: Key::Space,
         command: false,
         shift: false,
     };
-    assert_eq!(rebind(Action::PlayPause, None), Ok(()));
-    assert_eq!(rebind(Action::Eraser, Some(space)), Ok(()));
+    assert_eq!(assign(Action::Eraser, 0, Some(space)), Ok(()));
     let mut window = window();
     key(&mut window, Key::Space);
     assert_eq!(
@@ -558,4 +557,83 @@ fn a_tool_key_chooses_the_tool_and_the_bar_over_the_canvas_does_not_name_it() {
             "the tool column already shows the chosen tool"
         );
     }
+}
+
+/// A press of `key` as a keyboard sends it, with the text a layout makes of it.
+fn typed_press(key: Key, physical: Key, modifiers: Modifiers, text: &str) -> Vec<Event> {
+    vec![
+        Event::Key {
+            key,
+            physical_key: Some(physical),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        },
+        Event::Text(text.into()),
+    ]
+}
+
+#[test]
+fn typing_text_fires_no_shortcut() {
+    let mut window = window();
+    key(&mut window, Key::T);
+    click(&mut window, 1, 1);
+    let frame = window.state().editor.session.frame();
+    let none = Modifiers::NONE;
+    let presses = [
+        typed_press(Key::Num1, Key::Num1, none, "1"),
+        typed_press(Key::Comma, Key::Comma, Modifiers::SHIFT, "<"),
+        typed_press(Key::Comma, Key::Comma, none, ","),
+        typed_press(Key::Period, Key::Period, none, "."),
+        typed_press(Key::Slash, Key::Slash, Modifiers::SHIFT, "?"),
+        typed_press(Key::B, Key::B, none, "b"),
+    ];
+    for events in presses {
+        window.input_mut().events.extend(events);
+        window.run();
+    }
+    for (x, ch) in (1..).zip("1<,.?b".chars()) {
+        assert_eq!(char_at(&window, x, 1), Some(ch), "cell {x}");
+    }
+    assert_eq!(painted(&window), 6);
+    assert_eq!(tool(&window), Tool::Text, "no key chose a tool");
+    assert_eq!(window.state().editor.session.frame(), frame);
+}
+
+#[test]
+fn rebound_cursor_left_moves_selection_and_caret() {
+    let j = Binding::Key {
+        key: Key::J,
+        command: false,
+        shift: false,
+    };
+    // J is the Big letters tool by default: take it for the cursor.
+    asciitect_app::shortcuts::take(Action::CursorLeft, 0, j);
+    let mut window = window();
+    click(&mut window, 2, 2);
+    key(&mut window, Key::M);
+    drag(&mut window, &[(2, 2), (3, 3)]);
+    let x = |window: &Window| {
+        window
+            .state()
+            .editor
+            .session
+            .selection()
+            .unwrap()
+            .bounds()
+            .x
+    };
+    let before = x(&window);
+    key(&mut window, Key::J);
+    assert_eq!(x(&window), before - 1, "J nudges the selection left");
+    key(&mut window, Key::ArrowLeft);
+    assert_eq!(x(&window), before - 1, "the arrow no longer does");
+    // The Text tool with a caret: J moves it, a letter typed still writes.
+    key(&mut window, Key::T);
+    click(&mut window, 4, 4);
+    send(&mut window, [Event::Text("AB".into())]);
+    key(&mut window, Key::J);
+    send(&mut window, [Event::Text("C".into())]);
+    assert_eq!(char_at(&window, 5, 4), Some('C'));
+    reset_bindings();
 }

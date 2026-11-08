@@ -69,8 +69,15 @@ fn the_animate_button_opens_the_timeline_and_folds_it_again() {
 fn its_key_opens_and_folds_the_timeline() {
     let mut window = window();
     assert_eq!(
-        Action::ToggleTimeline.default_binding().map(|b| b.key),
-        Some(Key::A)
+        Action::ToggleTimeline.default_keys(),
+        [
+            Some(asciitect_app::shortcuts::Binding::Key {
+                key: Key::A,
+                command: false,
+                shift: false,
+            }),
+            None
+        ]
     );
     window.key_press(Key::A);
     window.run();

@@ -273,9 +273,12 @@ pub fn show(
     }
     let image = editor.view.image_rect(area, image_px, ppp);
     let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+    editor.canvas_image = Some(image);
+    editor.canvas_ppp = ppp;
     editor.hover = response
         .hover_pos()
         .map(|pos| view::cell_at(image, cols, rows, pos));
+    take_over_from_keys(ui, &response, editor);
     let mut hovered_handle = None;
     let mut hovered_axis = None;
     // A press on the bar by the selection is the bar's: no gesture starts under it, and one
@@ -328,6 +331,39 @@ pub fn show(
         mirror_axis::paint(&painter, editor, area, image, hovered_axis);
     }
     Some((area, image))
+}
+
+/// The mouse has the canvas back from the cell cursor of the keyboard: a press of a button
+/// releases a held key press, and a move of the pointer hides the cursor (not while a key press
+/// is held). While the cursor shows, its cell is the hovered one.
+fn take_over_from_keys(ui: &Ui, response: &Response, editor: &mut Editor) {
+    let (moved, pressed) = ui.input(|i| (i.pointer.delta() != Vec2::ZERO, i.pointer.any_pressed()));
+    let (moved, pressed) = (response.hovered() && moved, response.hovered() && pressed);
+    if pressed {
+        editor.key_cursor.release(&mut editor.session);
+    }
+    // A key press the session no longer holds (a tool change, a cancel) is over.
+    if editor.key_cursor.pressed.is_some() && editor.session.gesture_button().is_none() {
+        editor.key_cursor.pressed = None;
+    }
+    if (moved || pressed) && editor.key_cursor.pressed.is_none() {
+        editor.key_cursor.hide();
+    }
+    // The text caret is the cell cursor: it leads while text is being entered.
+    if editor.session.accepts_text()
+        && let Some(caret) = editor.session.text_cursor()
+    {
+        editor.key_cursor.at = Some(crate::canvas_overlay::on_screen(
+            &editor.session,
+            (caret.x, caret.y),
+        ));
+    }
+    // The drawing may have become smaller since the cursor was put (resize, undo, open).
+    let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+    editor.key_cursor.clamp(cols, rows);
+    if let Some(at) = editor.key_cursor.at {
+        editor.hover = Some(at);
+    }
 }
 
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
@@ -497,6 +533,10 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     editor.session.set_straight_strokes(modifiers.shift);
     editor.session.set_combine(combine(modifiers));
     editor.session.set_layer_handle(layer_handle(modifiers));
+    // A press held with the keys is theirs: the mouse, which is not down, does not end it.
+    if editor.key_cursor.pressed.is_some() {
+        return;
+    }
     let pos: Option<Pos2> = response
         .interact_pointer_pos()
         .or_else(|| ui.input(|i| i.pointer.latest_pos()));
@@ -638,6 +678,11 @@ fn paint(
     if let Some((x, y)) = editor.hover {
         let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
+    }
+    // While text is entered the caret, drawn above, is the cell cursor.
+    if let Some((x, y)) = editor.key_cursor.at.filter(|_| !session.accepts_text()) {
+        let rect = cells(x, y, 1, 1);
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
     }
     // Over the selection it adds to or removes from, and over the cell under the pointer.
     crate::canvas_overlay::lasso_path(painter, image, session);

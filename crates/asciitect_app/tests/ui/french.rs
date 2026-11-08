@@ -180,3 +180,170 @@ fn the_measure_sees_the_texts_of_the_start_screen() {
     let cut = cut_texts(&window);
     assert!(cut.is_empty(), "{cut:#?}");
 }
+
+/// The slot of the shortcut editor that `Pencil` has, as its accessible name says it.
+fn pencil_slot(slot: usize) -> String {
+    use asciitect_app::shortcuts::Action;
+    use asciitect_text::{Phrase, ShortcutText};
+    let column = if slot == 0 {
+        ShortcutText::ColKey
+    } else {
+        ShortcutText::ColOtherKey
+    };
+    format!("{}: {}", Action::Pencil.label(), column.show())
+}
+
+fn open_editor(window: &mut Window) {
+    use asciitect_app::shortcuts::Action;
+    window.state_mut().perform(Action::CustomizeShortcuts);
+    window.run();
+}
+
+/// The editor of the shortcuts fits the smallest window in French as in English: at rest, with
+/// a slot waiting for its key, with a refusal in the footer, with the question of "Reset all",
+/// and with the line that offers a taken key open.
+#[test]
+fn the_shortcut_editor_is_cut_nowhere_in_french_at_the_smallest_window() {
+    use asciitect_text::{Phrase, ShortcutText};
+    let screens: Vec<Screen> = vec![
+        ("editor", Box::new(open_editor)),
+        (
+            "editor waiting for a key",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+            }),
+        ),
+        (
+            "editor refusing a key",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                window.key_press(eframe::egui::Key::Tab);
+                window.run();
+            }),
+        ),
+        (
+            "editor asking before reset all",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &ShortcutText::ResetAll.show())
+                    .click();
+                window.run();
+            }),
+        ),
+        (
+            "editor offering a taken key",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                // G is the key of Fill.
+                window.key_press(eframe::egui::Key::G);
+                window.run();
+                window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
+            }),
+        ),
+        (
+            "editor offering a Shift variant",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                window.key_press_modifiers(
+                    eframe::egui::Modifiers::SHIFT,
+                    eframe::egui::Key::ArrowRight,
+                );
+                window.run();
+                window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
+            }),
+        ),
+        (
+            "editor offering a key held twice",
+            Box::new(|window: &mut Window| {
+                use asciitect_app::shortcuts::{Action, Binding, take};
+                let f9 = Binding::Key {
+                    key: eframe::egui::Key::F9,
+                    command: false,
+                    shift: false,
+                };
+                take(Action::Eraser, 0, f9);
+                take(Action::Fill, 0, f9.shifted().unwrap());
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                window.key_press(eframe::egui::Key::F9);
+                window.run();
+                window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
+            }),
+        ),
+    ];
+    let cuts = all_cuts(&screens);
+    assert!(cuts.is_empty(), "{} cut:\n{}", cuts.len(), cuts.join("\n"));
+}
+
+/// The words a slot draws with the painter, which no widget names, stay in their slot, and the
+/// window holds from its title to its footer, in both languages.
+#[test]
+fn the_painted_texts_of_the_shortcut_editor_stay_in_the_window_in_french() {
+    for lang in [Lang::En, Lang::Fr] {
+        with_lang(lang, || {
+            let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+            let mut window = window_at(size);
+            open_editor(&mut window);
+            window
+                .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                .click();
+            window.run();
+            let slot = window
+                .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                .rect();
+            let mut painted = Vec::new();
+            for clipped in &window.output().shapes {
+                painted_texts(&clipped.shape, clipped.clip_rect, &mut painted);
+            }
+            let waiting = asciitect_text::ShortcutText::PressAKey.to_string();
+            let text = painted
+                .iter()
+                .find(|p| p.text == waiting)
+                .unwrap_or_else(|| panic!("{waiting:?} is painted ({lang:?})"));
+            assert!(
+                text.rect.min.x >= slot.min.x - 1.0 && text.rect.max.x <= slot.max.x + 1.0,
+                "{waiting:?} reaches out of its slot {slot:?}: {:?}",
+                text.rect
+            );
+            let window_rect = Rect::from_min_size(Default::default(), size);
+            let title = window
+                .get_by_role_and_label(
+                    Role::Label,
+                    &asciitect_text::ShortcutText::EditorTitle.to_string(),
+                )
+                .rect();
+            assert!(
+                window_rect.contains_rect(title),
+                "the title is inside: {title:?}"
+            );
+            // The footer stays inside the window too.
+            let done = window
+                .get_by_role_and_label(
+                    Role::Button,
+                    &asciitect_text::ShortcutText::EditorDone.to_string(),
+                )
+                .rect();
+            assert!(window_rect.contains_rect(done), "Done is inside: {done:?}");
+        });
+    }
+}

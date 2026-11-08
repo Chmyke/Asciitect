@@ -10,6 +10,7 @@ use eframe::egui::{Pos2, Rect};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk_stamp::DiskStamp;
+use crate::key_cursor::KeyCursor;
 use crate::mirror_axis::AxisDrag;
 use crate::resize::Handle;
 use crate::view::View;
@@ -73,6 +74,8 @@ pub struct Editor {
     saved_state: Option<StateId>,
     /// The cell under the pointer while it is over the canvas.
     pub hover: Option<(i32, i32)>,
+    /// The cell cursor of the keyboard; while it shows, it is the hovered cell.
+    pub key_cursor: KeyCursor,
     /// Fit the zoom to the canvas area on the next frame.
     pub fit_pending: bool,
     /// The right edge, in points, of a panel lying over the left of the canvas: the drawing is
@@ -83,6 +86,10 @@ pub struct Editor {
     /// Where the canvas lay in the last frame, in points: what a window over it shows the
     /// drawing in.
     pub canvas_area: Option<Rect>,
+    /// Where the drawing lay in the last frame, in points.
+    pub canvas_image: Option<Rect>,
+    /// The screen density of the last frame, in pixels per point.
+    pub canvas_ppp: f32,
     /// Where the bar by the selection lay in the last frame, when it showed: no gesture of the
     /// canvas starts under it.
     pub selection_bar: Option<Rect>,
@@ -112,10 +119,13 @@ impl Editor {
             disk: None,
             saved_state,
             hover: None,
+            key_cursor: KeyCursor::default(),
             fit_pending: true,
             overlay_right: None,
             overlay_left: None,
             canvas_area: None,
+            canvas_image: None,
+            canvas_ppp: 1.0,
             selection_bar: None,
             wheel: 0.0,
             resize_preview: None,

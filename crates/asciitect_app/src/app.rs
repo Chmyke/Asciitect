@@ -27,6 +27,7 @@ use crate::recovery::Autosave;
 use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
 use crate::workshop::WorkshopSource;
+use asciitect_core::{Channel, ColorId};
 
 /// An export the export dialog asked for.
 enum Output {
@@ -222,6 +223,7 @@ impl App {
         // A dialog or another window over the editor takes the Escape key: the character window goes.
         if self.modal_open() {
             self.panels.glyph_window.close();
+            self.panels.glyph_bubble.close();
         }
         let notice = self.notice.as_deref();
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
@@ -386,6 +388,18 @@ impl App {
             self.step_brush(step);
             return;
         }
+        if let Some((well, number)) = color_choice(action) {
+            // A setting too: the colours of the digit keys, never past the palette.
+            self.editor
+                .session
+                .set_brush_color(well, ColorId(number - 1));
+            return;
+        }
+        if action == Action::NoBackground {
+            // The same kind of setting as the colours of the digit keys.
+            self.editor.session.clear_background();
+            return;
+        }
         // The timeline's own actions do what its buttons do, playing or not.
         let animation = &mut self.panels.animation;
         let now = animation.now;
@@ -396,7 +410,7 @@ impl App {
         // playback running.
         let surface = &mut self.panels.surface;
         match action {
-            Action::Grid => surface.grid = !surface.grid,
+            Action::ToggleGrid => surface.grid = !surface.grid,
             Action::Transparency => surface.transparency = !surface.transparency,
             Action::ReferencePanel => self.panels.reference.toggle(),
             Action::Filters => self.panels.filters.toggle_list(),
@@ -408,6 +422,9 @@ impl App {
     fn change(&mut self, action: Action) {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
+            let action = self.next_variant(action);
+            // A variant may be a tool of its own (the loop of U goes through the ellipse).
+            let tool = action.tool().unwrap_or(tool);
             if let Some(shape) = action.select_shape() {
                 self.editor.session.set_select_shape(shape);
             }
@@ -455,6 +472,7 @@ impl App {
                 self.panels.animation.set_timeline_open(!open);
             }
             Action::Shortcuts => self.dialog = Some(Dialog::help()),
+            Action::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
             Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
             Action::About => self.dialog = Some(Dialog::About),
             Action::Website => self.opening_website = true,
@@ -472,6 +490,35 @@ impl App {
                 self.panels.fonts.open(&mut self.editor);
             }
             _ => self.edit(action),
+        }
+    }
+
+    /// The action to run for a press of `action`, a tool: pressing the key of Select, Rectangle
+    /// (then Ellipse, then Box) or Text while that tool is in use chooses its next variant, in a
+    /// loop. The other actions (Lasso, Wand, Box, Big letters, Big pixels) always choose their own.
+    fn next_variant(&self, action: Action) -> Action {
+        use asciitect_core::{RectShape, SelectShape, TextShape, Tool};
+        let session = &self.editor.session;
+        let after = |all: &[Action], now: Action| {
+            let at = all.iter().position(|a| *a == now).unwrap_or(0);
+            all[(at + 1) % all.len()]
+        };
+        match action {
+            Action::Select if session.tool == Tool::Select => {
+                let all = SelectShape::ALL.map(Action::of_select_shape);
+                after(&all, Action::of_select_shape(session.select_shape()))
+            }
+            // The order of the variants of the Shapes button: Rectangle, Ellipse, Box.
+            Action::Rect if session.tool == Tool::Ellipse => Action::BoxTool,
+            Action::Rect if session.tool == Tool::Rect => match session.rect_shape() {
+                RectShape::Plain => Action::Ellipse,
+                RectShape::Box => Action::Rect,
+            },
+            Action::Text if session.tool == Tool::Text => {
+                let all = TextShape::ALL.map(Action::of_text_shape);
+                after(&all, Action::of_text_shape(session.text_shape()))
+            }
+            _ => action,
         }
     }
 
@@ -501,6 +548,40 @@ impl App {
             Action::SwapColors => session.swap_brush_colors(),
             Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
+            Action::PreviousColor | Action::NextColor => {
+                let id = session.brush_entry(Well::Glyph).unwrap_or(session.brush.fg);
+                let next = if action == Action::NextColor {
+                    id.0.checked_add(1)
+                } else {
+                    id.0.checked_sub(1)
+                };
+                // The ends of the palette stop the step: no wrapping.
+                if let Some(next) = next {
+                    session.set_brush_color(Well::Glyph, ColorId(next));
+                }
+            }
+            Action::WriteGlyph => {
+                session.toggle_channel(Channel::Glyph);
+            }
+            Action::WriteColor => {
+                session.toggle_channel(Channel::Color);
+            }
+            Action::WriteBackground => {
+                session.toggle_channel(Channel::Background);
+            }
+            Action::LayerAbove => {
+                session.set_layer(session.layer() + 1);
+            }
+            Action::LayerBelow => {
+                if let Some(layer) = session.layer().checked_sub(1) {
+                    session.set_layer(layer);
+                }
+            }
+            Action::GlyphWindow => self.panels.colors.open_glyph_window(),
+            Action::PickGlyph => {
+                let current = self.editor.session.brush.glyph;
+                self.panels.glyph_bubble.open(current);
+            }
             // Files, help, tools, turns and the colors sent to a well are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
@@ -540,7 +621,8 @@ impl App {
             | Action::SmallerBrush
             | Action::LargerBrush
             | Action::Fonts
-            | Action::Grid
+            | Action::CustomizeShortcuts
+            | Action::ToggleGrid
             | Action::Transparency
             | Action::ReferencePanel
             | Action::Filters
@@ -551,15 +633,42 @@ impl App {
             | Action::LastFrame
             | Action::LoopPlayback
             | Action::OnionSkin
-            | Action::AddFrame
+            | Action::NewFrame
             | Action::DuplicateFrame
             | Action::DeleteFrame
             | Action::MoveFrameLeft
             | Action::MoveFrameRight
-            | Action::AddLayer
+            | Action::NewLayer
             | Action::DeleteLayer
             | Action::MoveLayerUp
             | Action::MoveLayerDown => {}
+            // The colours of the digit keys and no background are settings, done by `perform`.
+            Action::GlyphColor1
+            | Action::GlyphColor2
+            | Action::GlyphColor3
+            | Action::GlyphColor4
+            | Action::GlyphColor5
+            | Action::GlyphColor6
+            | Action::GlyphColor7
+            | Action::GlyphColor8
+            | Action::GlyphColor9
+            | Action::BackgroundColor1
+            | Action::BackgroundColor2
+            | Action::BackgroundColor3
+            | Action::BackgroundColor4
+            | Action::BackgroundColor5
+            | Action::BackgroundColor6
+            | Action::BackgroundColor7
+            | Action::BackgroundColor8
+            | Action::BackgroundColor9
+            | Action::NoBackground
+            // The cursor keys and the press key are handled in `keyboard.rs` (`run_hit`), where
+            // the selection, the text caret and the cell cursor are known.
+            | Action::CursorLeft
+            | Action::CursorRight
+            | Action::CursorUp
+            | Action::CursorDown
+            | Action::PressRelease => {}
         }
     }
 
@@ -627,6 +736,7 @@ impl App {
         match answer {
             Answer::Cancel => {}
             Answer::ShowHelp => self.dialog = Some(Dialog::help()),
+            Answer::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
             Answer::Perform(action) => self.perform(action),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
@@ -977,4 +1087,31 @@ impl eframe::App for App {
         #[cfg(not(target_arch = "wasm32"))]
         crate::help_menu::follow(ui.ctx());
     }
+}
+
+/// The well and the number (one to nine) that a colour action of the digit keys chooses.
+fn color_choice(action: Action) -> Option<(Well, u32)> {
+    use Action::*;
+    let choice = match action {
+        GlyphColor1 => (Well::Glyph, 1),
+        GlyphColor2 => (Well::Glyph, 2),
+        GlyphColor3 => (Well::Glyph, 3),
+        GlyphColor4 => (Well::Glyph, 4),
+        GlyphColor5 => (Well::Glyph, 5),
+        GlyphColor6 => (Well::Glyph, 6),
+        GlyphColor7 => (Well::Glyph, 7),
+        GlyphColor8 => (Well::Glyph, 8),
+        GlyphColor9 => (Well::Glyph, 9),
+        BackgroundColor1 => (Well::Background, 1),
+        BackgroundColor2 => (Well::Background, 2),
+        BackgroundColor3 => (Well::Background, 3),
+        BackgroundColor4 => (Well::Background, 4),
+        BackgroundColor5 => (Well::Background, 5),
+        BackgroundColor6 => (Well::Background, 6),
+        BackgroundColor7 => (Well::Background, 7),
+        BackgroundColor8 => (Well::Background, 8),
+        BackgroundColor9 => (Well::Background, 9),
+        _ => return None,
+    };
+    Some(choice)
 }

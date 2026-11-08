@@ -427,7 +427,7 @@ fn menu_button(
 fn brush_keys(ui: &Ui) -> [Option<String>; 2] {
     let keyboard = Keyboard::of(ui.ctx());
     [Action::SmallerBrush, Action::LargerBrush]
-        .map(|action| keyboard.binding(action).map(|key| keyboard.describe(key)))
+        .map(|action| keyboard.first_key(action).map(|key| keyboard.describe(key)))
 }
 
 /// The tooltip of the Brush button: its name, what its menu holds and the keys of the size.

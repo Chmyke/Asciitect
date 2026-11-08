@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
+use asciitect_text::{CommonText, DialogText, Phrase, ShortcutText, ToolText};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::animation::DurationUnit;
@@ -24,6 +24,7 @@ mod gif_preview;
 mod recover_online;
 mod text_export;
 mod working;
+pub use crate::shortcut_editor::ShortcutEditor;
 #[cfg(not(target_arch = "wasm32"))]
 pub use choosing::Choosing;
 use export_preview::ExportPreview;
@@ -172,11 +173,14 @@ pub enum Dialog {
     /// The version, the page of the program and where its fonts and palette come from.
     About,
     /// Every shortcut. `query` is what the person searches for; `fresh` is true until the first
-    /// frame gives the field the focus.
+    /// frame gives the field the focus; `page` is the one that shows.
     Help {
         query: String,
         fresh: bool,
+        page: HelpPage,
     },
+    /// The editor of the shortcuts: change, clear or reset the keys of every action.
+    Shortcuts(ShortcutEditor),
     /// The system's file dialog is open beside the window; this one waits for its answer.
     #[cfg(not(target_arch = "wasm32"))]
     Choosing(Box<Choosing>),
@@ -239,7 +243,13 @@ impl Dialog {
         Self::Help {
             query: String::new(),
             fresh: true,
+            page: HelpPage::Sheet,
         }
+    }
+
+    /// The shortcut editor, with an empty search field that takes the focus.
+    pub fn shortcuts() -> Self {
+        Self::Shortcuts(ShortcutEditor::new())
     }
 
     /// The window that asks for the name of the downloaded drawing, with `name` selected.
@@ -314,6 +324,8 @@ pub enum Answer {
     Language(asciitect_text::Lang),
     /// Opens the list of shortcuts, from the Settings panel.
     ShowHelp,
+    /// Opens the shortcut editor.
+    CustomizeShortcuts,
     /// Shows and takes durations in this unit from now on; the Settings panel stays open.
     DurationUnit(DurationUnit),
     /// Does what a button or a shortcut would: an entry of the help menu.
@@ -459,8 +471,9 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::ReplaceExisting { path, purpose } => {
                 confirm::replace_existing(ui, path, purpose)
             }
-            Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
+            Dialog::Help { query, fresh, page } => help(ui, Keyboard::of(ctx), query, fresh, page),
             Dialog::Settings { unit } => settings(ui, *unit),
+            Dialog::Shortcuts(editor) => editor.show(ui, Keyboard::of(ctx)),
             Dialog::WhatsNew => whats_new(ui),
             Dialog::About => about(ui),
             // Shown above, outside the modal of the dialogs.
@@ -916,14 +929,25 @@ fn settings(ui: &mut Ui, unit: DurationUnit) -> Option<Answer> {
         }
     });
     ui.add_space(4.0);
-    let help = crate::shortcuts::Action::Shortcuts;
-    if ui
-        .button(help.label())
-        .on_hover_text(Keyboard::of(ui.ctx()).tip(help))
-        .clicked()
-    {
-        answer = Some(Answer::ShowHelp);
-    }
+    ui.horizontal(|ui| {
+        let keys = Keyboard::of(ui.ctx());
+        let help = crate::shortcuts::Action::Shortcuts;
+        if ui
+            .button(help.label())
+            .on_hover_text(keys.tip(help))
+            .clicked()
+        {
+            answer = Some(Answer::ShowHelp);
+        }
+        let customize = crate::shortcuts::Action::CustomizeShortcuts;
+        if ui
+            .button(customize.label())
+            .on_hover_text(keys.tip(customize))
+            .clicked()
+        {
+            answer = Some(Answer::CustomizeShortcuts);
+        }
+    });
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
         let close = CommonText::Close.show();
@@ -935,100 +959,134 @@ fn settings(ui: &mut Ui, unit: DurationUnit) -> Option<Answer> {
     answer
 }
 
-fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Option<Answer> {
-    // Its own width, wide enough for the longest credit: the window never changes it.
-    ui.set_width(HELP_WIDTH);
-    ui.heading(DialogText::Shortcuts.show());
-    let search = ui
-        .horizontal(|ui| {
-            let label = ui.label(DialogText::SearchShortcuts.show());
-            egui::TextEdit::singleline(query)
-                .desired_width(200.0)
-                .show(ui)
-                .response
-                .response
-                .labelled_by(label.id)
-        })
-        .inner;
-    if std::mem::take(fresh) {
-        search.request_focus();
+/// The page of the shortcuts window that shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelpPage {
+    /// The sheet of every key.
+    Sheet,
+    /// The gestures of the mouse, the layers and the timeline.
+    Mouse,
+}
+
+/// Gestures as (what is done, how).
+pub type Gestures = Vec<(String, String)>;
+
+/// The gestures the sheet has no room for: (what is done, how), the mouse and the canvas first,
+/// then the timeline.
+pub fn gestures() -> (Gestures, Gestures) {
+    let mouse = MOUSE_HELP
+        .iter()
+        .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+        .chain(
+            crate::canvas::GESTURES
+                .iter()
+                .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+        )
+        .chain(
+            crate::canvas::LAYER_GESTURES
+                .iter()
+                .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+        )
+        .collect();
+    let timeline = crate::animation::GESTURES
+        .iter()
+        .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+        .collect();
+    (mouse, timeline)
+}
+
+/// Whether a gesture answers `query` (so that the Mouse button of the sheet says so).
+pub fn gesture_matches(query: &str) -> bool {
+    let (mouse, timeline) = gestures();
+    !query.is_empty()
+        && mouse
+            .iter()
+            .chain(&timeline)
+            .any(|(what, how)| shortcut_matches(query, what, how))
+}
+
+/// The shortcuts window: the sheet of every key, or one of the pages behind its buttons.
+fn help(
+    ui: &mut Ui,
+    keys: Keyboard,
+    query: &mut String,
+    fresh: &mut bool,
+    page: &mut HelpPage,
+) -> Option<Answer> {
+    match *page {
+        HelpPage::Mouse => return mouse_page(ui, query, page),
+        HelpPage::Sheet => {}
     }
-    let query = query.as_str();
-    let found = |rows: Vec<(String, String)>| -> Vec<(String, String)> {
-        rows.into_iter()
-            .filter(|(name, how)| shortcut_matches(query, name, how))
-            .collect()
-    };
-    let shortcuts = found(
-        keys.actions()
-            .map(|action| {
-                let how = keys.binding(action).map(|binding| keys.describe(binding));
-                (action.label(), how.unwrap_or_default())
-            })
-            .collect(),
-    );
-    let mouse = found(
-        MOUSE_HELP
-            .iter()
-            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
-            .chain(
-                crate::canvas::GESTURES
-                    .iter()
-                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
-            )
-            .chain(
-                crate::canvas::LAYER_GESTURES
-                    .iter()
-                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
-            )
-            .collect(),
-    );
-    let timeline = found(
-        crate::animation::GESTURES
-            .iter()
-            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
-            .collect(),
-    );
-    // The list keeps its height and the window its width whatever the query leaves: the field
-    // above and the buttons below never move.
+    match crate::shortcut_sheet::show(ui, keys, query, fresh)? {
+        crate::shortcut_sheet::Request::Customize => Some(Answer::CustomizeShortcuts),
+        crate::shortcut_sheet::Request::Mouse => {
+            *page = HelpPage::Mouse;
+            None
+        }
+        crate::shortcut_sheet::Request::Close => Some(Answer::Cancel),
+    }
+}
+
+/// The Back and Close buttons of a page.
+fn back_and_close(ui: &mut Ui, page: &mut HelpPage) -> Option<Answer> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        let back = ShortcutText::SheetBack.show();
+        let tip = crate::shortcuts::tip(&back, &ShortcutText::SheetWhatBack.show(), None);
+        if ui.button(back).on_hover_text(tip).clicked() {
+            *page = HelpPage::Sheet;
+        }
+        if answer_button(
+            ui,
+            &Choice::Close.label(),
+            Choice::Close.what(),
+            Choice::Close.key(),
+            true,
+        ) {
+            answer = Some(Answer::Cancel);
+        }
+    });
+    answer
+}
+
+/// The gestures of the mouse and the timeline. What the search of the sheet does not answer is
+/// dim, as on the sheet.
+fn mouse_page(ui: &mut Ui, query: &str, page: &mut HelpPage) -> Option<Answer> {
+    ui.set_width(HELP_WIDTH);
+    ui.heading(ShortcutText::SheetMouse.show());
+    let (mouse, timeline) = gestures();
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .auto_shrink(false)
         .show(ui, |ui| {
-            if shortcuts.is_empty() && mouse.is_empty() && timeline.is_empty() {
-                ui.label(DialogText::NoShortcutMatches.show());
-            }
             // text-ok: the id of the grid
-            egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+            egui::Grid::new("gestures").striped(true).show(ui, |ui| {
                 let rows = |ui: &mut Ui, rows: &[(String, String)]| {
                     for (name, how) in rows {
-                        ui.label(name);
-                        ui.weak(how);
+                        let lit = shortcut_matches(query, name, how);
+                        let fade = |color: egui::Color32| {
+                            if lit {
+                                color
+                            } else {
+                                color.gamma_multiply(0.35)
+                            }
+                        };
+                        ui.label(egui::RichText::new(name).color(fade(crate::theme::TEXT)));
+                        ui.label(egui::RichText::new(how).color(fade(crate::theme::DIM)));
                         ui.end_row();
                     }
                 };
-                rows(ui, &shortcuts);
-                // The mouse and the gestures share the columns of the keys, after a gap and a
-                // title.
-                if !mouse.is_empty() {
-                    if !shortcuts.is_empty() {
-                        ui.end_row();
-                    }
-                    ui.strong(DialogText::MouseAndCanvas.show());
-                    ui.end_row();
-                    rows(ui, &mouse);
-                }
-                if !timeline.is_empty() {
-                    if !shortcuts.is_empty() || !mouse.is_empty() {
-                        ui.end_row();
-                    }
-                    ui.strong(DialogText::Timeline.show());
-                    ui.end_row();
-                    rows(ui, &timeline);
-                }
+                ui.strong(DialogText::MouseAndCanvas.show());
+                ui.end_row();
+                rows(ui, &mouse);
+                ui.end_row();
+                ui.strong(DialogText::Timeline.show());
+                ui.end_row();
+                rows(ui, &timeline);
             });
         });
-    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
+    ui.separator();
+    back_and_close(ui, page)
 }
 
 /// The release notes, newest first, in a list that keeps its height.

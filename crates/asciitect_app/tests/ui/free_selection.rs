@@ -265,11 +265,13 @@ fn the_shortcuts_window_lists_the_three_variants_and_finds_them() {
     window.event(Event::Text("wand".to_owned()));
     window.run();
     window.get_by_role_and_label(Role::Label, "Magic wand");
-    assert!(
-        window
-            .query_by_role_and_label(Role::Label, "Lasso")
-            .is_none()
-    );
+    let dim: Vec<String> =
+        asciitect_app::shortcut_sheet::dimmed(asciitect_app::shortcuts::Keyboard::DESKTOP, "wand")
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
+    assert!(dim.contains(&"Lasso".to_owned()), "the lasso is dimmed");
+    assert!(!dim.contains(&"Magic wand".to_owned()), "the wand is lit");
 }
 
 /// A left drag through `path` with `held` down from before the press; with `let_go`, the keys
@@ -560,28 +562,18 @@ fn the_greyed_fill_names_the_wand() {
 }
 
 #[test]
-fn the_help_finds_shift_and_alt() {
-    for (query, found, how, not) in [
-        (
-            "shift",
-            "Add to the selection",
-            "Shift + drag with Select",
-            "Remove from the selection",
-        ),
-        (
-            "alt",
-            "Remove from the selection",
-            "Alt + drag with Select",
-            "Add to the selection",
-        ),
+fn the_help_tells_the_shift_and_alt_gestures_of_the_selection() {
+    for (found, how) in [
+        ("Add to the selection", "Shift + drag with Select"),
+        ("Remove from the selection", "Alt + drag with Select"),
     ] {
         let mut window = window();
         window.state_mut().perform(Action::Shortcuts);
         window.run();
-        window.event(Event::Text(query.to_owned()));
+        // The gestures are on the page behind the Mouse button.
+        window.get_by_role_and_label(Role::Button, "Mouse").click();
         window.run();
         window.get_by_role_and_label(Role::Label, found);
         window.get_by_role_and_label(Role::Label, how);
-        assert!(window.query_by_role_and_label(Role::Label, not).is_none());
     }
 }

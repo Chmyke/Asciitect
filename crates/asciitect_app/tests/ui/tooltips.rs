@@ -24,6 +24,11 @@ const ANY: &str = "*";
 /// English (see `matches`), and why.
 const NO_KEY: &[(&str, &str, &str)] = &[
     (
+        "shortcuts, mouse page",
+        "Back",
+        "a page of a dialog: Back is a click, Close takes Esc",
+    ),
+    (
         ANY,
         "Add a column",
         "the size: held to repeat, or typed in its field",
@@ -70,6 +75,21 @@ const NO_KEY: &[(&str, &str, &str)] = &[
         ANY,
         "Edit shared swatch",
         "the brush block is set with the mouse",
+    ),
+    (
+        "settings",
+        "Customize shortcuts…",
+        "the editor opens from here, from the shortcuts window and by name; no key of its own",
+    ),
+    (
+        "shortcuts",
+        "Customize…",
+        "the editor opens from here; no key of its own",
+    ),
+    (
+        "shortcuts",
+        "Mouse",
+        "a page of the window; no key of its own",
     ),
     (ANY, "Typographer", "a tab"),
     (ANY, "Animation", "a tab"),

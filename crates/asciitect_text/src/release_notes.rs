@@ -8,6 +8,27 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
+        version: "0.1.22",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Everything works from the keyboard now: arrows move a cell cursor, Enter draws, C then a typed character picks a glyph, and number keys pick colours and Shift+number the backgrounds.",
+                fr: "Tout se fait maintenant au clavier : les flèches déplacent un curseur de case, Entrée dessine, C puis un caractère tapé choisit un glyphe, et les chiffres choisissent les couleurs, Maj+chiffre les fonds.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Every shortcut can be changed, with two keys per action; if a key is already taken, Asciitect tells you who has it and offers to take it over.",
+                fr: "Chaque raccourci peut être changé, avec deux touches par action ; si une touche est déjà prise, Asciitect dit qui l'a et propose de la reprendre.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The shortcuts window is now one big sheet that shows everything at once, with a search field and a Customize button.",
+                fr: "La fenêtre des raccourcis devient une grande feuille qui montre tout d'un coup, avec une recherche et un bouton Personnaliser.",
+            },
+        ],
+    },
+    Release {
         version: "0.1.21",
         date: "2026-11-08",
         items: &[

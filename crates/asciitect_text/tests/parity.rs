@@ -23,6 +23,8 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("file.rs", "F::FilterImages"),
     ("layer.rs", "LayerProperty::Position"),
     ("layer.rs", "LayerProperty::Rotation"),
+    ("shortcuts.rs", "S::ColAction"),
+    ("shortcuts.rs", "S::GroupAnimation"),
     ("shortcuts.rs", "S::ActionEllipse"),
     ("shortcuts.rs", "S::ActionLasso"),
     ("shortcuts.rs", "S::ActionRect"),
@@ -51,7 +53,9 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("layer.rs", "L::AxisY"),
     ("shortcuts.rs", "S::ModCmd"),
     ("shortcuts.rs", "S::ModCtrl"),
-    ("shortcuts.rs", "S::KeyPair"), // two keys and a slash
+    ("shortcuts.rs", "S::KeyPair"),     // two keys and a slash
+    ("shortcuts.rs", "S::SheetPageUp"), // the key as printed on a keyboard
+    ("shortcuts.rs", "S::SheetPageDown"),
     ("shortcuts.rs", "S::NameKey"), // a name and its key
     ("shortcuts.rs", "S::KeyLeft"),
     ("shortcuts.rs", "S::KeyRight"),

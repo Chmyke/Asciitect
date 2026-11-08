@@ -155,16 +155,17 @@ fn the_website_entry_asks_for_the_program_s_page() {
 #[test]
 fn a_key_given_to_an_entry_reaches_it_directly() {
     let mut window = window();
-    asciitect_app::shortcuts::rebind(
+    asciitect_app::shortcuts::assign(
         Action::WhatsNew,
-        Some(asciitect_app::shortcuts::Binding {
-            key: Key::F2,
+        0,
+        Some(asciitect_app::shortcuts::Binding::Key {
+            key: Key::F10,
             command: false,
             shift: false,
         }),
     )
     .unwrap();
-    press_key(&mut window, Key::F2);
+    press_key(&mut window, Key::F10);
     assert!(matches!(window.state().dialog, Some(Dialog::WhatsNew)));
-    asciitect_app::shortcuts::rebind(Action::WhatsNew, None).unwrap();
+    asciitect_app::shortcuts::assign(Action::WhatsNew, 0, None).unwrap();
 }

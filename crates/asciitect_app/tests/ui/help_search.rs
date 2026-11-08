@@ -1,8 +1,9 @@
-//! The search field of the shortcuts window (F1): it has the focus on opening, filters the rows
-//! by name or by key, says so when nothing matches, and moves nothing while it does.
+//! The search field of the shortcuts window (F1): it has the focus on opening, dims the rows that
+//! do not match by name or by key, says so when nothing matches, and moves nothing while it does.
 
 use crate::common::*;
-use asciitect_app::shortcuts::Action;
+use asciitect_app::shortcut_sheet::dimmed;
+use asciitect_app::shortcuts::{Action, Keyboard};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Rect};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -36,19 +37,24 @@ fn the_search_field_has_the_focus_when_the_window_opens() {
     );
 }
 
+/// The names of the rows the query dims.
+fn dim(query: &str) -> Vec<String> {
+    dimmed(Keyboard::DESKTOP, query)
+        .into_iter()
+        .map(|row| row.label)
+        .collect()
+}
+
 #[test]
-fn typing_keeps_the_rows_that_match_by_name_or_by_key() {
+fn typing_dims_the_rows_that_do_not_match_by_name_or_by_key() {
     let mut window = window();
     open_help(&mut window);
+    type_query(&mut window, "UNDO");
+    assert!(dim("UNDO").contains(&"Save".to_owned()));
+    assert!(!dim("UNDO").contains(&"Undo".to_owned()));
+    // Every row stays where it is: dimmed, not gone.
     window.get_by_role_and_label(Role::Label, "Undo");
     window.get_by_role_and_label(Role::Label, "Save");
-    type_query(&mut window, "UNDO");
-    window.get_by_role_and_label(Role::Label, "Undo");
-    assert!(
-        window
-            .query_by_role_and_label(Role::Label, "Save")
-            .is_none()
-    );
     assert!(window.query_by_label(NO_MATCH).is_none());
 }
 
@@ -58,25 +64,17 @@ fn the_keys_are_searched_with_plus_and_spaces() {
     open_help(&mut window);
     type_query(&mut window, "ctrl + z");
     window.get_by_role_and_label(Role::Label, "Ctrl+Z");
-    window.get_by_role_and_label(Role::Label, "Undo");
-    assert!(
-        window
-            .query_by_role_and_label(Role::Label, "Save")
-            .is_none()
-    );
+    assert!(!dim("ctrl + z").contains(&"Undo".to_owned()));
+    assert!(dim("ctrl + z").contains(&"Save".to_owned()));
 }
 
 #[test]
-fn a_query_that_matches_nothing_says_so() {
+fn a_query_that_matches_nothing_says_so_and_keeps_every_row() {
     let mut window = window();
     open_help(&mut window);
     type_query(&mut window, "zzzzqq");
     window.get_by_label(NO_MATCH);
-    assert!(
-        window
-            .query_by_role_and_label(Role::Label, "Undo")
-            .is_none()
-    );
+    window.get_by_role_and_label(Role::Label, "Undo");
 }
 
 #[test]
@@ -86,12 +84,14 @@ fn filtering_moves_neither_the_field_nor_the_close_button() {
         open_help(&mut window);
         let field = rect_of(&window, Role::TextInput, SEARCH);
         let close = rect_of(&window, Role::Button, "Close");
+        let undo = rect_of(&window, Role::Label, "Undo");
         type_query(&mut window, query);
         for _ in 0..3 {
             window.step();
         }
         assert_eq!(rect_of(&window, Role::TextInput, SEARCH), field, "{query}");
         assert_eq!(rect_of(&window, Role::Button, "Close"), close, "{query}");
+        assert_eq!(rect_of(&window, Role::Label, "Undo"), undo, "{query}");
     }
 }
 

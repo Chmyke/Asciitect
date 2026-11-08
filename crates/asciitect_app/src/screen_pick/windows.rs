@@ -23,8 +23,8 @@ use windows_sys::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
-    VK_UP,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NUMPAD0, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
@@ -438,7 +438,24 @@ fn virtual_key(key: Key) -> Option<u16> {
 
 /// Whether pressing `vk`, with Shift and Ctrl as given, is `binding`.
 fn matches(binding: Binding, vk: u16, shift: bool, ctrl: bool) -> bool {
-    virtual_key(binding.key) == Some(vk) && binding.shift == shift && binding.command == ctrl
+    match binding {
+        Binding::Key {
+            key,
+            command,
+            shift: with_shift,
+        } => virtual_key(key) == Some(vk) && with_shift == shift && command == ctrl,
+        // A digit is the key of the top row, whatever Shift makes of it.
+        Binding::Digit {
+            digit,
+            shift: with_shift,
+        } => {
+            let top_row = u16::from(b'0') + u16::from(digit);
+            let keypad = VK_NUMPAD0 + u16::from(digit);
+            (vk == top_row || vk == keypad) && with_shift == shift && !ctrl
+        }
+        // A typed sign depends on the layout: the loupe has no key for it.
+        Binding::Char(_) => false,
+    }
 }
 
 impl State {
@@ -751,12 +768,12 @@ mod tests {
     #[test]
     fn the_keys_of_the_wells_pick_for_their_well_and_escape_cancels() {
         let keys = [
-            Some(Binding {
+            Some(Binding::Key {
                 key: Key::G,
                 command: false,
                 shift: false,
             }),
-            Some(Binding {
+            Some(Binding::Key {
                 key: Key::F7,
                 command: false,
                 shift: false,
@@ -845,14 +862,16 @@ mod tests {
     #[test]
     fn every_key_of_the_shortcut_table_reaches_the_eyedropper() {
         for action in crate::shortcuts::Action::ALL {
-            if let Some(binding) = action.default_binding() {
-                assert!(virtual_key(binding.key).is_some(), "{action:?} {binding:?}");
+            for binding in action.keys().into_iter().flatten() {
+                if let Binding::Key { key, .. } = binding {
+                    assert!(virtual_key(key).is_some(), "{action:?} {binding:?}");
+                }
             }
         }
         assert_eq!(virtual_key(Key::G), Some(u16::from(b'G')));
         assert_eq!(virtual_key(Key::Num4), Some(u16::from(b'4')));
         assert_eq!(virtual_key(Key::F1), Some(0x70));
-        let binding = Binding {
+        let binding = Binding::Key {
             key: Key::B,
             command: false,
             shift: true,
@@ -860,5 +879,14 @@ mod tests {
         assert!(matches(binding, u16::from(b'B'), true, false));
         assert!(!matches(binding, u16::from(b'B'), false, false));
         assert!(!matches(binding, u16::from(b'B'), true, true));
+        // A digit is heard on the top row and on the keypad; a sign never.
+        let three = Binding::Digit {
+            digit: 3,
+            shift: false,
+        };
+        assert!(matches(three, u16::from(b'3'), false, false));
+        assert!(matches(three, VK_NUMPAD0 + 3, false, false));
+        assert!(!matches(three, VK_NUMPAD0 + 4, false, false));
+        assert!(!matches(Binding::Char('<'), u16::from(b'<'), false, false));
     }
 }

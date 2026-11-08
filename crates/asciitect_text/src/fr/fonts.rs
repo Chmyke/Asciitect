@@ -83,6 +83,8 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::FontNotInLibrary => "Cette police n'est plus dans la bibliothèque.".into(),
         F::NoGlyph => "Aucun glyphe".into(),
         F::NoGlyphHint => "Aucun glyphe : peindre seulement les fonds".into(),
+        F::TypeAGlyph => "Tape un glyphe".into(),
+        F::NoGlyphForChar { c } => format!("Pas de glyphe pour « {c} » dans cette police.").into(),
         F::GlyphName { label } => format!("Glyphe {label}").into(),
         F::GlyphsHeading {
             tab,
