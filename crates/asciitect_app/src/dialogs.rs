@@ -1031,7 +1031,9 @@ fn help(
 fn back_and_close(ui: &mut Ui, page: &mut HelpPage) -> Option<Answer> {
     let mut answer = None;
     ui.horizontal(|ui| {
-        if ui.button(ShortcutText::SheetBack.show()).clicked() {
+        let back = ShortcutText::SheetBack.show();
+        let tip = crate::shortcuts::tip(&back, &ShortcutText::SheetWhatBack.show(), None);
+        if ui.button(back).on_hover_text(tip).clicked() {
             *page = HelpPage::Sheet;
         }
         if answer_button(

@@ -14,7 +14,9 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{BarText, CommonText, EffectText, LayerProperty, LayerText, Phrase, ToolText};
+use asciitect_text::{
+    BarText, CommonText, EffectText, LayerProperty, LayerText, Phrase, ShortcutText, ToolText,
+};
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -3046,6 +3048,21 @@ fn the_bubble_moves_nothing() {
             window.run();
         });
         assert_still(&found);
+    }
+}
+
+#[test]
+fn the_mouse_page_of_the_shortcut_sheet_moves_nothing() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        let behind = places(&window);
+        window.state_mut().perform(Action::Shortcuts);
+        window.run();
+        window
+            .get_by_role_and_label(Role::Button, &ShortcutText::SheetMouse.show())
+            .click();
+        window.run();
+        assert_still(&hover_moves_except(&mut window, &behind));
     }
 }
 

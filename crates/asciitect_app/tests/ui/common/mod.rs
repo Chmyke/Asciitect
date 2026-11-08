@@ -221,7 +221,6 @@ pub fn fit_to_window(window: &mut Window) {
     window.run();
 }
 
-/// Queues events, one frame each like a real mouse, and runs until the window is idle.
 /// The events a real keyboard sends for one press: the key (with the key it sits on, `physical`)
 /// and the text it types, if any.
 pub fn typed_key(
@@ -247,6 +246,7 @@ pub fn play_events(window: &mut Window, events: Vec<Event>) {
     window.run();
 }
 
+/// Queues events, one frame each like a real mouse, and runs until the window is idle.
 pub fn send(window: &mut Window, events: impl IntoIterator<Item = Event>) {
     for event in events {
         window.event(event);

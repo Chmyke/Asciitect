@@ -229,6 +229,7 @@ pub enum ShortcutText {
     SheetSpaceDrag,
     SheetBack,
     SheetWhatMouse,
+    SheetWhatBack,
     SheetPageUp,
     SheetPageDown,
     ShortFlipHorizontal,

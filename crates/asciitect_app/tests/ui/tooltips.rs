@@ -24,6 +24,11 @@ const ANY: &str = "*";
 /// English (see `matches`), and why.
 const NO_KEY: &[(&str, &str, &str)] = &[
     (
+        "shortcuts, mouse page",
+        "Back",
+        "a page of a dialog: Back is a click, Close takes Esc",
+    ),
+    (
         ANY,
         "Add a column",
         "the size: held to repeat, or typed in its field",

@@ -226,6 +226,7 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::SheetSpaceDrag => "Espace+glisser",
         S::SheetBack => "Retour",
         S::SheetWhatMouse => "montre les gestes de la souris et de la timeline",
+        S::SheetWhatBack => "revient à la liste des raccourcis",
         S::SheetPageUp => "PgUp",
         S::SheetPageDown => "PgDn",
         S::ShortFlipHorizontal => "Miroir horizontal",
