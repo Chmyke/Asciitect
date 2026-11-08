@@ -51,8 +51,14 @@ pub enum Action {
     FlipVertical,
     RotateRight,
     RotateLeft,
+    /// Opens the help menu.
     Help,
     Settings,
+    // The entries of the help menu: each one an action, so a key can reach it directly.
+    Shortcuts,
+    WhatsNew,
+    Website,
+    About,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -88,7 +94,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 47] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -132,6 +138,10 @@ impl Action {
         Self::RotateLeft,
         Self::Help,
         Self::Settings,
+        Self::Shortcuts,
+        Self::WhatsNew,
+        Self::Website,
+        Self::About,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -181,6 +191,10 @@ impl Action {
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::Shortcuts => ShortcutText::ActionShortcuts,
+            Self::WhatsNew => ShortcutText::ActionWhatsNew,
+            Self::Website => ShortcutText::ActionWebsite,
+            Self::About => ShortcutText::ActionAbout,
         };
         name.to_string()
     }
@@ -240,6 +254,7 @@ impl Action {
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
             Self::Settings => None,
+            Self::Shortcuts | Self::WhatsNew | Self::Website | Self::About => None,
         }
     }
 
@@ -543,7 +558,7 @@ mod tests {
         assert_eq!(rebind(Action::Help, f2), Ok(()));
         assert_eq!(resolve(Key::F2, Modifiers::NONE), Some(Action::Help));
         assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
-        assert_eq!(Action::Help.tip(), "Shortcuts and credits · F2");
+        assert_eq!(Action::Help.tip(), "Help · F2");
         assert!(belongs_to_page(Key::F2, Modifiers::NONE, false));
         assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
         // A key another action has is refused; none at all is allowed.

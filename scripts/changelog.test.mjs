@@ -1,7 +1,7 @@
 // Tests of changelog.mjs, run by verify.ps1 through `node --test scripts/changelog.test.mjs`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkProject, notes, render, validate } from './changelog.mjs';
+import { checkProject, notes, render, renderRust, validate } from './changelog.mjs';
 
 const item = (en, fr = 'Texte.', tag = 'new') => ({ tag, en, fr });
 const ENTRIES = [
@@ -95,3 +95,21 @@ test('project check: the Cargo version must be the newest entry, CHANGELOG.md up
   assert.match(checkProject({ raw: RAW, cargo: CARGO, md: `${md}\n` }).join(), /not up to date/);
   assert.match(checkProject({ raw: '[', cargo: CARGO, md }).join(), /not valid JSON/);
 });
+
+test('the release notes of the program escape their strings and follow the JSON', () => {
+  const entries = [
+    { version: '0.2.0', date: '2026-02-01', items: [{ tag: 'new', en: 'Say "hi" \\ there', fr: 'Dites « salut »' }] },
+    { version: '0.1.0', date: '2026-01-01', quiet: true, items: [] },
+  ];
+  const rust = renderRust(entries);
+  assert.ok(rust.includes('en: "Say \\"hi\\" \\\\ there",'));
+  assert.ok(rust.includes('fr: "Dites « salut »",'));
+  assert.ok(rust.includes('tag: Some(ReleaseTag::New),'));
+  assert.ok(rust.includes('items: &[],'));
+  const raw = JSON.stringify(entries);
+  const cargo = '[workspace.package]\nversion = "0.2.0"\n';
+  const md = render(entries);
+  assert.deepEqual(checkProject({ raw, cargo, md, rust }), []);
+  assert.match(checkProject({ raw, cargo, md, rust: `${rust}\n` }).join(), /release_notes\.rs is not up to date/);
+});
+

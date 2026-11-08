@@ -94,6 +94,11 @@ pub enum DialogText {
     Timeline,
     Credits,
     AppVersion { version: String },
+    // What's new: the title of a release and the mark of each of its items.
+    ReleaseTitle { version: String, date: String },
+    ReleaseNew,
+    ReleaseFixed,
+    ReleaseQuiet,
 }
 
 impl Phrase for DialogText {

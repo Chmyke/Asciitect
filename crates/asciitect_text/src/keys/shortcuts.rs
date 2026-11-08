@@ -49,6 +49,11 @@ pub enum ShortcutText {
     ActionRotateLeft,
     ActionHelp,
     ActionSettings,
+    // The entries of the help menu.
+    ActionShortcuts,
+    ActionWhatsNew,
+    ActionWebsite,
+    ActionAbout,
     // Modifiers, written with the plus that joins them to the key.
     ModCmd,
     ModCtrl,
