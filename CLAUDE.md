@@ -200,6 +200,16 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    - Tutoriels (chantier 12), ajouté quand la page est en ligne.
    Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
    bouton à la plus petite fenêtre (règle « rien ne bouge »).
+   **Fait le 2026-11-08** (version 0.1.18, `fc7a262`, `verify.ps1` PASS sur `main`) : bouton « ? »
+   à droite de la roue dentée, menu `help_menu.rs` (F1, flèches, Entrée, Échap ; chaque entrée est
+   une action de la table, sans touche par défaut) ; Nouveautés lues depuis `release_notes.rs`,
+   que `scripts/changelog.mjs write` génère et que son `check` contrôle ; crédits et version
+   passés de la fenêtre des raccourcis à « À propos ». Sur le bureau, le lien s'ouvre par la
+   commande du système (pas de dépendance `webbrowser`). La fenêtre minimale reste à 880 :
+   le passage à 920 décidé en cours de lot est devenu inutile quand le nom et le zoom ont quitté
+   la barre du haut. **Reste, hors de ce lot** : trois petits menus existants ne suivent pas
+   encore la règle des menus (liste d'effets `effects_panel.rs`, réglages de lecture
+   `animation/transport.rs`, liste des filtres `filters.rs`).
 
 15. À faire, 2026-11-08, demande de Mickaël : **tout faire au clavier** (lot 5d élargi). Audit :
    43 actions, une touche chacune ; `shortcuts::rebind` refuse bien un conflit mais **aucun écran
