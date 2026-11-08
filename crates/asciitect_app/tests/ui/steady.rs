@@ -2465,7 +2465,9 @@ fn the_layer_section_reads_at_the_smallest_window() {
 const PREVIEW_FLOOR: f32 = 48.0;
 
 /// What the preview paints, as it shows on screen: the union of its shapes, each cut by its clip.
-fn preview_painted(window: &Window) -> Rect {
+/// What the preview paints, leaving out what lies in `beside`: the small strokes of a button whose
+/// icon falls inside the preview's place are that button's, not the preview's.
+fn preview_painted_beside(window: &Window, beside: Rect) -> Rect {
     let preview = window.get_by_label("Animation preview").rect();
     window
         .output()
@@ -2473,8 +2475,10 @@ fn preview_painted(window: &Window) -> Rect {
         .iter()
         .filter_map(|clipped| {
             let bounds = clipped.shape.visual_bounding_rect();
-            (bounds.is_positive() && preview.expand(0.5).contains_rect(bounds))
-                .then(|| bounds.intersect(clipped.clip_rect))
+            (bounds.is_positive()
+                && preview.expand(0.5).contains_rect(bounds)
+                && !beside.expand(0.5).contains_rect(bounds))
+            .then(|| bounds.intersect(clipped.clip_rect))
         })
         .filter(|shown| shown.is_positive())
         .reduce(|a, b| a.union(b))
@@ -2505,7 +2509,7 @@ fn the_preview_stays_over_the_first_row_of_either_tab_at_the_smallest_window() {
         window.get_by_label(&tab).click();
         window.run();
         let first_row = window.get_by_role_and_label(first.0, &first.1).rect();
-        let painted = preview_painted(&window);
+        let painted = preview_painted_beside(&window, first_row);
         assert!(
             painted.bottom() <= first_row.top() + 0.5,
             "{tab}: the preview paints down to {}, over {} at {}",

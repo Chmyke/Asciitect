@@ -103,11 +103,15 @@ impl EffectsPanel {
             None => EffectText::WhatAddEffect.to_string(),
         };
         let tip = shortcuts::tip(&text, &what, None);
+        // As high as a button of words: the section keeps the height the preview counts on.
+        let height = widgets::button_size(ui, &[&text])
+            .y
+            .max(ui.spacing().interact_size.y);
         let button = ui
             .allocate_ui_with_layout(
                 vec2(ui.available_width(), ROW),
                 Layout::left_to_right(Align::Center),
-                |ui| icons::labeled_sized(ui, Icon::Plus, &text, &tip, refusal.is_none(), ROW),
+                |ui| icons::labeled_sized(ui, Icon::Plus, &text, &tip, refusal.is_none(), height),
             )
             .inner;
         if button.clicked() {

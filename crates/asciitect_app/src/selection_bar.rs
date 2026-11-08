@@ -5,11 +5,11 @@
 //! below is too narrow; when neither margin has room (a drawing fitted to a small window, or
 //! zoomed), at the edge of the canvas away from the selection, never beside where one works.
 
-use asciitect_text::{CommonText, Phrase, ShortcutText, ToolText};
-use eframe::egui::{self, Align2, Pos2, Rect, Ui, Vec2, pos2};
+use asciitect_text::{BarText, CommonText, Phrase, ToolText};
+use eframe::egui::{self, Align2, Pos2, Rect, Ui, pos2};
 
 use crate::editor::Editor;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::resize::HANDLE_GUTTER;
 use crate::shortcuts::Action;
 use crate::{bars, theme, view};
@@ -23,10 +23,20 @@ const TURNS: [(Icon, Action); 4] = [
 ];
 
 /// The label of the button that lays a floating paste, and the key that does the same.
-const APPLY: (CommonText, ShortcutText) = (CommonText::Apply, ShortcutText::KeyEnter);
+const APPLY: (Icon, CommonText, BarText, egui::Key) = (
+    Icon::Apply,
+    CommonText::Apply,
+    BarText::WhatApplyPaste,
+    egui::Key::Enter,
+);
 
 /// The label of the button that drops a floating paste, and the key that does the same.
-const CANCEL: (CommonText, ShortcutText) = (CommonText::Cancel, ShortcutText::KeyEsc);
+const CANCEL: (Icon, CommonText, BarText, egui::Key) = (
+    Icon::Cancel,
+    CommonText::Cancel,
+    BarText::WhatCancelPaste,
+    egui::Key::Escape,
+);
 
 /// Side of the buttons of the bar, in points.
 const BUTTON: f32 = 28.0;
@@ -104,10 +114,10 @@ pub fn show(ui: &Ui, editor: &mut Editor, area: Rect, image: Rect, active: bool)
                         let floating = editor.session.has_floating_selection();
                         if floating {
                             ui.separator();
-                            if text_button(ui, APPLY) {
+                            if icon_button(ui, APPLY) {
                                 editor.session.commit_floating();
                             }
-                            if text_button(ui, CANCEL) {
+                            if icon_button(ui, CANCEL) {
                                 editor.session.cancel_selection_gesture();
                             }
                         }
@@ -127,12 +137,15 @@ pub fn show(ui: &Ui, editor: &mut Editor, area: Rect, image: Rect, active: bool)
     asked
 }
 
-/// A button named `label`, with `key` in its tooltip. Returns whether it was clicked.
-fn text_button(ui: &mut Ui, (label, key): (CommonText, ShortcutText)) -> bool {
-    let size = Vec2::new(0.0, BUTTON);
-    ui.add(egui::Button::new(label.show()).min_size(size))
-        .on_hover_text(key.show())
-        .clicked()
+/// An icon named `name` that says what it does and its key. Returns whether it was clicked.
+fn icon_button(
+    ui: &mut Ui,
+    (icon, name, what, key): (Icon, CommonText, BarText, egui::Key),
+) -> bool {
+    let name = name.show();
+    let key = crate::shortcuts::key_name(key);
+    let tip = crate::shortcuts::tip(&name, &what.show(), Some(&key));
+    icons::button_sized(ui, icon, BUTTON, &name, &tip, false, true).clicked()
 }
 
 #[cfg(test)]

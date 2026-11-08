@@ -157,7 +157,10 @@ fn apply_and_cancel_show_only_while_a_paste_floats_and_say_their_key() {
     assert!(shown(&window, "Flip horizontally"));
     assert!(!shown(&window, "Apply") && !shown(&window, "Cancel"));
     float_a_paste(&mut window);
-    for (button, tip) in [("Apply", "Enter"), ("Cancel", "Esc")] {
+    for (button, tip) in [
+        ("Apply", "Apply: sets the floating paste down (Enter)"),
+        ("Cancel", "Cancel: drops the floating paste (Esc)"),
+    ] {
         assert!(!shows_tip(&mut window, "Grid", tip), "no {tip} tip yet");
         assert!(!disabled(&window, button));
         assert!(shows_tip(&mut window, button, tip), "{button} says {tip}");

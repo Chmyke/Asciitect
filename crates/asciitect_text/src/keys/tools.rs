@@ -174,6 +174,7 @@ pub enum ToolText {
     AddRow,
     RemoveRow,
     HoldToRepeat,
+    WhatBigCancel,
     WhatImportImage,
     WhatPasteImage,
     WhatRemoveReference,

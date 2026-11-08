@@ -112,7 +112,7 @@ impl GlyphEditor {
             .glyph
             .filter(|id| editor.session.doc().font.contains(*id))
         else {
-            if self.new_glyph_button(ui) {
+            if self.new_glyph_button(ui, false) {
                 editor.session.finish_glyph_stroke();
             }
             ui.weak(FontsText::SelectGlyph.to_string());
@@ -132,8 +132,7 @@ impl GlyphEditor {
         );
         // The side is as wide as its widest text, so that no language cuts a word.
         let side = widgets::widest(ui, &[&name, &uses, &new, &duplicate], TextStyle::Body).x
-            + 2.0 * ui.spacing().button_padding.x
-            + icons::labeled_extra(ui);
+            + 2.0 * ui.spacing().button_padding.x;
         let gap = ui.spacing().item_spacing.x;
         let (w, h) = (font.cell_w(), font.cell_h());
         let height = (ui.available_height() - 8.0).clamp(64.0, 240.0);
@@ -148,13 +147,18 @@ impl GlyphEditor {
                 let grid = ui.allocate_exact_size(size, Sense::click_and_drag());
                 // The buttons first: a short window keeps them in sight, and the code below.
                 ui.vertical(|ui| {
-                    if self.new_glyph_button(ui) {
-                        editor.session.finish_glyph_stroke();
-                    }
-                    let tip =
-                        shortcuts::tip(&duplicate, &FontsText::WhatDuplicateGlyph.show(), None);
-                    duplicated =
-                        icons::labeled(ui, Icon::DuplicateFrame, &duplicate, &tip, true).clicked();
+                    // Beside the glyph the two buttons are icons, side by side: the glyph keeps
+                    // its room, and the tooltips say them in words.
+                    ui.horizontal(|ui| {
+                        if self.new_glyph_button(ui, true) {
+                            editor.session.finish_glyph_stroke();
+                        }
+                        let what = FontsText::WhatDuplicateGlyph.show();
+                        let tip = shortcuts::tip(&duplicate, &what, None);
+                        let icon = Icon::DuplicateFrame;
+                        duplicated =
+                            icons::button(ui, icon, &duplicate, &tip, false, true).clicked();
+                    });
                     ui.label(&name);
                     ui.weak(&uses);
                 });
@@ -241,11 +245,16 @@ impl GlyphEditor {
         }
     }
 
-    /// The button that opens the dialog of a new glyph. Returns whether it was clicked.
-    fn new_glyph_button(&mut self, ui: &mut Ui) -> bool {
+    /// The button that opens the dialog of a new glyph, its icon alone when `compact`. Returns
+    /// whether it was clicked.
+    fn new_glyph_button(&mut self, ui: &mut Ui, compact: bool) -> bool {
         let name = FontsText::NewGlyph.to_string();
         let tip = shortcuts::tip(&name, &FontsText::WhatNewGlyph.show(), None);
-        let clicked = icons::labeled(ui, Icon::Plus, &name, &tip, true).clicked();
+        let clicked = if compact {
+            icons::button(ui, Icon::Plus, &name, &tip, false, true).clicked()
+        } else {
+            icons::labeled(ui, Icon::Plus, &name, &tip, true).clicked()
+        };
         if clicked {
             self.character.clear();
             self.error = None;
