@@ -3198,19 +3198,19 @@ glyph 9631 U+259F
 layers 1
 layer visible unlocked Pond
 frames 13
-frame 700
-frame 500
-frame 1700
-frame 900
-frame 1400
-frame 1000
+frame 300
+frame 220
+frame 720
+frame 380
 frame 600
-frame 1300
-frame 1100
-frame 1300
-frame 1100
-frame 500
-frame 2500
+frame 420
+frame 260
+frame 560
+frame 460
+frame 560
+frame 460
+frame 220
+frame 1500
 tags 0
 cel 0 0
   . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .

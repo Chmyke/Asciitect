@@ -10,6 +10,13 @@ impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
     /// drops the selection.
     pub fn finish_cel_edit(&mut self) {
+        self.settle_cel_edit();
+        self.set_selection(None);
+    }
+
+    /// `finish_cel_edit` without dropping the selection: a floating paste or a moving selection
+    /// is cancelled, the selection at rest stays as it is.
+    pub(super) fn settle_cel_edit(&mut self) {
         self.finish_duration_edit();
         self.finish_block_edit();
         self.finish_motion_edit();
@@ -18,7 +25,6 @@ impl Session {
         self.cancel_selection_gesture();
         self.cancel_pointer_gesture();
         self.end_text();
-        self.set_selection(None);
     }
 
     /// Inserts a frame with the current duration after the current one and makes it current;
@@ -45,27 +51,35 @@ impl Session {
         Ok(())
     }
 
-    /// Copies the frames of `frames` right after them, in one undo step, and makes the first
-    /// copy current; a range outside the frames changes nothing. Refused, changing nothing but
-    /// `refused()`, when the drawing would pass the cell budget.
-    pub fn duplicate_frames(&mut self, frames: RangeInclusive<usize>) -> Result<(), DocError> {
-        let Some((start, end)) = self.frame_bounds(&frames) else {
+    /// Copies the frames of `frames`, in one undo step: each run of frames in a row is copied
+    /// right after itself, so a frame picked alone gets its copy next to it. The first copy
+    /// becomes current. Frames outside the drawing, or none, change nothing. Refused, changing
+    /// nothing but `refused()`, when the drawing would pass the cell budget.
+    pub fn duplicate_frames(
+        &mut self,
+        frames: impl IntoIterator<Item = usize>,
+    ) -> Result<(), DocError> {
+        let Some(frames) = self.frame_list(frames) else {
             return Ok(());
         };
         self.require_cells(
             self.doc.layers().len(),
-            self.doc.frames().len() + (end - start + 1),
+            self.doc.frames().len() + frames.len(),
             self.doc.cols(),
             self.doc.rows(),
         )?;
         self.finish_cel_edit();
+        let runs = runs(&frames);
         self.one_step(|session| {
-            for (i, from) in (start..=end).enumerate() {
-                let value = session.doc.frames()[from];
-                session.insert_copy(end + 1 + i, from, value);
+            // The last run first: the runs before it keep their indices.
+            for run in runs.iter().rev() {
+                for (i, from) in run.clone().enumerate() {
+                    let value = session.doc.frames()[from];
+                    session.insert_copy(run.end() + 1 + i, from, value);
+                }
             }
         });
-        self.frame = end + 1;
+        self.frame = *runs[0].end() + 1;
         Ok(())
     }
 
@@ -81,21 +95,22 @@ impl Session {
     }
 
     /// Deletes the frames of `frames` in one undo step, unless they are every frame; the frame
-    /// that followed them becomes current, or the last one.
-    pub fn delete_frames(&mut self, frames: RangeInclusive<usize>) {
-        let Some((start, end)) = self.frame_bounds(&frames) else {
+    /// that followed the first of them becomes current, or the last one.
+    pub fn delete_frames(&mut self, frames: impl IntoIterator<Item = usize>) {
+        let Some(frames) = self.frame_list(frames) else {
             return;
         };
-        if end - start + 1 == self.doc.frames().len() {
+        if frames.len() == self.doc.frames().len() {
             return;
         }
         self.finish_cel_edit();
         self.one_step(|session| {
-            for _ in start..=end {
-                session.remove_frame_at(start);
+            // The last first: the frames before it keep their indices.
+            for &frame in frames.iter().rev() {
+                session.remove_frame_at(frame);
             }
         });
-        self.frame = start;
+        self.frame = frames[0];
         self.clamp_active_cel();
     }
 
@@ -110,43 +125,97 @@ impl Session {
         self.frame = to;
     }
 
-    /// Moves the frames of `frames`, in their order, so that the first lands at index `to`, in
-    /// one undo step. The current frame stays the same frame wherever it goes. A range outside
-    /// the frames, or a block that would not fit from `to`, changes nothing.
-    pub fn move_frames(&mut self, frames: RangeInclusive<usize>, to: usize) {
-        let Some((start, end)) = self.frame_bounds(&frames) else {
+    /// Moves the frames of `frames` together, in their order, so that the first lands at index
+    /// `to` and the others follow it: frames apart are brought side by side. One undo step. The
+    /// current frame stays the same frame wherever it goes. Frames outside the drawing, a block
+    /// that would not fit from `to`, or a move that changes no place changes nothing.
+    pub fn move_frames(&mut self, frames: impl IntoIterator<Item = usize>, to: usize) {
+        let Some(frames) = self.frame_list(frames) else {
             return;
         };
-        let length = end - start + 1;
-        if to == start || to + length > self.doc.frames().len() {
+        let count = self.doc.frames().len();
+        if to + frames.len() > count {
+            return;
+        }
+        let order = gathered(count, &frames, to);
+        if order.iter().enumerate().all(|(index, &was)| index == was) {
             return;
         }
         self.finish_cel_edit();
         let slots = self.doc.cel_slots().to_vec();
+        // WHY: frame i of the block goes from frames[i] to to + i. `frames[i] - i` grows with
+        // i, so the frames that go left come after those that go right. Those that go left move
+        // first, the nearest the destination first, then those that go right, the farthest
+        // first: each moves from its own index, which no move before it has shifted. For a run
+        // in a row this is the one frame after the other of a block move.
+        let split = frames
+            .iter()
+            .enumerate()
+            .position(|(i, &frame)| frame - i >= to)
+            .unwrap_or(frames.len());
         self.one_step(|session| {
-            // Each frame goes to its place in turn, the one nearest the destination first, so
-            // the frames still to move keep their indices.
-            if to < start {
-                for i in 0..length {
-                    session.move_frame_from(start + i, to + i);
+            for (i, &frame) in frames.iter().enumerate().skip(split) {
+                session.move_frame_from(frame, to + i);
+            }
+            for (i, &frame) in frames.iter().enumerate().take(split).rev() {
+                session.move_frame_from(frame, to + i);
+            }
+            session.join_moved(&slots, &order);
+        });
+        self.frame = order
+            .iter()
+            .position(|&was| was == self.frame)
+            .unwrap_or(self.frame);
+    }
+
+    /// Moves each frame of `frames` one place to the right, or to the left, in one undo step:
+    /// the gaps between them stay. The current frame stays the same frame. Frames outside the
+    /// drawing, or a first or last frame that has no place to go, change nothing.
+    pub fn shift_frames(&mut self, frames: impl IntoIterator<Item = usize>, right: bool) {
+        let Some(frames) = self.frame_list(frames) else {
+            return;
+        };
+        let count = self.doc.frames().len();
+        let (first, last) = (frames[0], frames[frames.len() - 1]);
+        if (right && last + 1 >= count) || (!right && first == 0) {
+            return;
+        }
+        let runs = runs(&frames);
+        // The frame each index holds once every run has moved past its neighbour.
+        let mut order: Vec<usize> = (0..count).collect();
+        for run in &runs {
+            let (start, end) = (*run.start(), *run.end());
+            if right {
+                order[start..=end + 1].rotate_right(1);
+            } else {
+                order[start - 1..=end].rotate_left(1);
+            }
+        }
+        self.finish_cel_edit();
+        let slots = self.doc.cel_slots().to_vec();
+        self.one_step(|session| {
+            // Each run moves as a block of one place, the one frame after the other, the
+            // nearest the destination first; the run farthest that way first, so the others
+            // keep their indices.
+            if right {
+                for run in runs.iter().rev() {
+                    for frame in run.clone().rev() {
+                        session.move_frame_from(frame, frame + 1);
+                    }
                 }
             } else {
-                for i in (0..length).rev() {
-                    session.move_frame_from(start + i, to + i);
+                for run in &runs {
+                    for frame in run.clone() {
+                        session.move_frame_from(frame, frame - 1);
+                    }
                 }
             }
-            session.join_moved(&slots, start..=end, to);
+            session.join_moved(&slots, &order);
         });
-        let current = self.frame;
-        self.frame = if (start..=end).contains(&current) {
-            to + (current - start)
-        } else if to < start && (to..start).contains(&current) {
-            current + length
-        } else if to > start && (end + 1..to + length).contains(&current) {
-            current - length
-        } else {
-            current
-        };
+        self.frame = order
+            .iter()
+            .position(|&was| was == self.frame)
+            .unwrap_or(self.frame);
     }
 
     /// Sets the current frame's duration in milliseconds; 0, or the current value, changes nothing.
@@ -155,13 +224,14 @@ impl Session {
     }
 
     /// Sets the duration of every frame of `frames` in milliseconds, in one undo step, or in the
-    /// run that `begin_duration_edit` opened. 0, a range outside the frames, or a duration they
+    /// run that `begin_duration_edit` opened. 0, frames outside the drawing, or a duration they
     /// all have already changes nothing.
-    pub fn set_frames_duration(&mut self, frames: RangeInclusive<usize>, ms: u32) {
-        let Some((start, end)) = self.frame_bounds(&frames) else {
+    pub fn set_frames_duration(&mut self, frames: impl IntoIterator<Item = usize>, ms: u32) {
+        let Some(frames) = self.frame_list(frames) else {
             return;
         };
-        let edits: Vec<Op> = (start..=end)
+        let edits: Vec<Op> = frames
+            .into_iter()
             .filter(|&index| self.doc.frames()[index].duration_ms != ms)
             .map(|index| Op::Timeline(TimelineEdit::Duration { index, ms }))
             .collect();
@@ -271,25 +341,27 @@ impl Session {
         }
     }
 
-    /// The ends of `frames` if it is a range of existing frames.
-    fn frame_bounds(&self, frames: &RangeInclusive<usize>) -> Option<(usize, usize)> {
-        let (start, end) = (*frames.start(), *frames.end());
-        (start <= end && end < self.doc.frames().len()).then_some((start, end))
+    /// The frames of `frames` in order, each once, if there are some and all exist.
+    fn frame_list(&self, frames: impl IntoIterator<Item = usize>) -> Option<Vec<usize>> {
+        let mut frames: Vec<usize> = frames.into_iter().collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+            .last()
+            .is_some_and(|&last| last < self.doc.frames().len())
+            .then_some(frames)
     }
 
-    /// Once the frames of `moved` are at `to`, one by one, gives back one drawing to each run of
-    /// neighbouring frames that showed one drawing before the move, `slots` being the table of
-    /// then, into the undo step open: the result of moving the frames all at once.
+    /// Once the frames are where `order` says (the frame each index held before), moved one by
+    /// one, gives back one drawing to each run of neighbouring frames that showed one drawing
+    /// before the move, `slots` being the table of then, into the undo step open: the result of
+    /// moving the frames all at once.
     ///
     /// WHY: each move of one frame cuts the blocks it leaves in pieces, the block being moved
     /// included; a move of several frames keeps the sharing that travels with them. The moves
     /// only ever cut, so each such run is made of whole blocks now.
-    fn join_moved(&mut self, slots: &[u32], moved: RangeInclusive<usize>, to: usize) {
+    fn join_moved(&mut self, slots: &[u32], order: &[usize]) {
         let layers = self.doc.layers().len();
-        // The frame each index held before the move.
-        let mut order: Vec<usize> = (0..self.doc.frames().len()).collect();
-        let range: Vec<usize> = order.drain(moved).collect();
-        order.splice(to..to, range);
         for layer in 0..layers {
             let was = |frame: usize| slots[order[frame] * layers + layer];
             let mut start = 0;
@@ -486,5 +558,47 @@ impl Session {
             })
             .collect();
         Some(Box::new(motions))
+    }
+}
+
+/// The runs of frames in a row that make up `frames`, sorted and each once, in order.
+fn runs(frames: &[usize]) -> Vec<RangeInclusive<usize>> {
+    let mut runs: Vec<RangeInclusive<usize>> = Vec::new();
+    for &frame in frames {
+        match runs.last_mut() {
+            Some(run) if *run.end() + 1 == frame => *run = *run.start()..=frame,
+            _ => runs.push(frame..=frame),
+        }
+    }
+    runs
+}
+
+/// The frame each index holds, out of `count`, once `frames` (sorted, each once) are taken out
+/// and put back side by side, in their order, the first at index `to`.
+fn gathered(count: usize, frames: &[usize], to: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count)
+        .filter(|frame| frames.binary_search(frame).is_err())
+        .collect();
+    order.splice(to..to, frames.iter().copied());
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gathered, runs};
+
+    #[test]
+    fn frames_apart_are_runs_of_their_own() {
+        assert_eq!(runs(&[1, 2, 3, 5, 8, 9]), [1..=3, 5..=5, 8..=9]);
+        assert_eq!(runs(&[4]).len(), 1);
+        assert_eq!(runs(&[4])[0], 4..=4);
+    }
+
+    #[test]
+    fn gathered_frames_keep_their_order_from_the_landing() {
+        assert_eq!(gathered(6, &[1, 4], 0), [1, 4, 0, 2, 3, 5]);
+        assert_eq!(gathered(6, &[1, 4], 2), [0, 2, 1, 4, 3, 5]);
+        assert_eq!(gathered(6, &[1, 4], 4), [0, 2, 3, 5, 1, 4]);
+        assert_eq!(gathered(4, &[1, 2], 1), [0, 1, 2, 3], "already in place");
     }
 }

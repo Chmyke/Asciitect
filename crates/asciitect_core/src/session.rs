@@ -695,13 +695,14 @@ impl Session {
         self.frame
     }
 
-    /// Makes `layer` the edited layer, dropping the selection and any floating paste; returns
+    /// Makes `layer` the edited layer, dropping any floating paste; the selection stays the same
+    /// cells, now on that layer, so that a selection made on the wrong layer is not lost. Returns
     /// false, changing nothing, if there is no such layer. It ends the notices of a refusal, so
     /// that coming back to the layer does not revive them.
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
-            self.finish_cel_edit();
+            self.settle_cel_edit();
             self.erase_refused = None;
             self.refused = None;
             self.layer = layer;
@@ -2671,6 +2672,29 @@ mod tests {
         click(&mut s, 0, 0);
         assert!(s.doc().cel(0, 0).unwrap().get(0, 0).unwrap().is_empty());
         assert!(!s.doc().cel(1, 0).unwrap().get(0, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_selection_stays_the_same_cells_on_another_layer() {
+        let mut doc = document();
+        doc.add_layer("Top");
+        let mut s = Session::new(doc);
+        put(&mut s, 2, 1, 65);
+        assert!(s.set_layer(1));
+        put(&mut s, 2, 1, 65);
+        select(&mut s, (1, 1), (3, 2));
+        let made = s.selection().cloned();
+        assert!(made.is_some());
+        assert!(s.set_layer(0), "the selection was made on the wrong layer");
+        assert_eq!(s.selection(), made.as_ref(), "kept on the new layer");
+        s.delete_selection();
+        assert!(s.doc().cel(0, 0).unwrap().get(2, 1).unwrap().is_empty());
+        assert!(
+            !s.doc().cel(1, 0).unwrap().get(2, 1).unwrap().is_empty(),
+            "the deletion acts on the edited layer only"
+        );
+        assert!(s.set_layer(1));
+        assert_eq!(s.selection(), made.as_ref(), "and back again");
     }
 
     fn put(session: &mut Session, x: i32, y: i32, glyph: u32) {

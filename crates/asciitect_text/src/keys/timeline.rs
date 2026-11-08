@@ -65,6 +65,10 @@ pub enum TimelineText {
     DeletePickedFramesTip,
     DeleteFrameTip,
     MoveFrameLeft,
+    // The label that follows the pointer while frames are dragged by their numbers.
+    MovingFrames {
+        count: usize,
+    },
     MoveLeft,
     MoveFrameRight,
     MoveRight,
@@ -188,6 +192,8 @@ pub enum TimelineText {
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,
     GestureSelectFramesHow,
+    GesturePickFrames,
+    GesturePickFramesHow,
     GestureRenameLayer,
     GestureRenameLayerHow,
     GestureMove,

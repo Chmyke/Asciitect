@@ -1,6 +1,7 @@
 // The koi pond of the creation timelapse, painted pass by pass. Each pass ends a frame of the
 // project: frame 0 is the empty canvas, every next frame is the canvas once a pass is done,
-// and a frame's duration is the screen time the timelapse gives to that pass.
+// and a frame's duration is the screen time the timelapse gives to that pass (the whole clip
+// lasts about 6.7 s, as Mickaël asked for the first image of the showcase).
 // The pond keeps colored cells, but every cell carries a character a shade apart from its
 // background, never a block: the texture of the water, the leaves and the scales is in the
 // characters (check-glyph-art.mjs --on-color).
@@ -90,7 +91,7 @@ export const PALETTE = [
 
 export function koiTimelapse(font) {
   const cv = new Canvas(W, H);
-  const frames = [{ ms: 700, cels: [cv.clone()] }];
+  const frames = [{ ms: 300, cels: [cv.clone()] }];
   const pass = (ms, paint) => {
     paint();
     frames.push({ ms, cels: [cv.clone()] });
@@ -103,17 +104,17 @@ export function koiTimelapse(font) {
   };
 
   // 1. The whole pond in one color, waves a shade paler.
-  pass(500, () => {
+  pass(220, () => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) cv.set(x, y, '~', C.water[1], C.water[2]);
   });
 
   // 2. Depth: light from the upper left, dark along the banks.
-  pass(1700, () => {
+  pass(720, () => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, shade(C.water, waterAt(x, y), x, y, WATER));
   });
 
   // 3. Ripples and glints on the surface.
-  pass(900, () => {
+  pass(380, () => {
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const n = noise(x * 0.32, y * 0.75, 8);
@@ -139,7 +140,7 @@ export function koiTimelapse(font) {
     a = ((a % TAU) + TAU) % TAU;
     return d <= 1 && !(a < 0.55 && d > 0.15) ? { d, dx, dy, a } : null;
   };
-  pass(1400, () => {
+  pass(600, () => {
     for (const p of pads) {
       for (let y = Math.floor(p.cy - p.r); y <= p.cy + p.r; y++) {
         for (let x = Math.floor(p.cx - p.r); x <= p.cx + p.r; x++) {
@@ -155,7 +156,7 @@ export function koiTimelapse(font) {
   });
 
   // 5. Veins, and a lotus in bloom on the big pad.
-  pass(1000, () => {
+  pass(420, () => {
     for (const p of pads) {
       for (let y = Math.floor(p.cy - p.r); y <= p.cy + p.r; y++) {
         for (let x = Math.floor(p.cx - p.r); x <= p.cx + p.r; x++) {
@@ -225,7 +226,7 @@ export function koiTimelapse(font) {
   });
 
   // 6. Their shadows on the bottom of the pond: dark water, its waves still showing.
-  pass(600, () => {
+  pass(260, () => {
     for (const k of koi) for (const { x, y } of k.cells.values()) cv.set(x + 1, y + 2, null, C.water[5], C.shadow);
   });
 
@@ -234,7 +235,7 @@ export function koiTimelapse(font) {
   const paint = (k) => {
     // The body: its colors, scales a shade darker, a smooth head, a darker rounded side drawn
     // along the body.
-    pass(1300, () => {
+    pass(560, () => {
       for (const c of k.cells.values()) {
         const tones = isPatch(k, c) ? k.patch : k.body;
         if (c.d > c.w * 0.72) cv.set(c.x, c.y, ray(k.dir(c.i)), tones[1], tones[2]);
@@ -242,7 +243,7 @@ export function koiTimelapse(font) {
       }
     });
     // Fins and tail, translucent with white rays; scales along the back; the eyes.
-    pass(1100, () => {
+    pass(460, () => {
       const fi = Math.round(k.N * 0.26);
       const [fx, fy] = k.pts[fi];
       for (const side of [-1, 1]) {
@@ -290,7 +291,7 @@ export function koiTimelapse(font) {
   paint(koi[1]);
 
   // 7. A few fallen petals drifting on the water.
-  pass(500, () => {
+  pass(220, () => {
     const spots = [[15, 2], [24, 14], [44, 13], [9, 26], [8, 15], [36, 30], [36, 4], [29, 16], [21, 19]];
     spots.forEach(([x, y], i) => {
       const k = cv.get(x, y);
@@ -299,6 +300,6 @@ export function koiTimelapse(font) {
   });
 
   // The finished pond stays on screen.
-  frames.push({ ms: 2500, cels: [cv.clone()] });
+  frames.push({ ms: 1500, cels: [cv.clone()] });
   return { cols: W, rows: H, font, palette: PALETTE, layers: [{ name: 'Pond' }], frames };
 }
