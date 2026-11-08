@@ -167,6 +167,23 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    bloc du pinceau (`colors.rs`, `glyphs.rs`) seulement quand les changements en cours d'une
    autre session y sont commités.
 
+12. Décidé le 2026-11-08,
+   décisions de Mickaël (questions à choix, A1 partout) après l'audit de la timeline et de
+   l'aperçu. Constat : les calques vivent dans la colonne de gauche de la grille de la timeline ;
+   l'onglet Animation remplace le Typographe ; l'aperçu n'est pas animé (image courante au pixel
+   près). Aseprite, de mémoire : timeline visible par défaut, masquée par Tab, aperçu flottant.
+   a. **Mode dessin par défaut** : la timeline se réduit à une bande de calques compacte (même
+      grille, sans transport, en-tête ni colonnes d'images) avec un bouton « Animate ». Le
+      bouton, un raccourci ou l'ajout d'une image ouvrent la timeline complète ; un fichier à
+      plusieurs images s'ouvre en mode animation ; revenir à une image ne referme rien.
+   b. **Aperçu supprimé**, onglet Animation supprimé : le Typographe reste toujours visible. La
+      section Calque/Effets devient une section repliable au pied de la colonne de droite, fermée
+      par défaut (proposé par moi, non questionné, à confirmer au cadrage).
+   c. **Disposition fixe** : pas de réagencement des panneaux. ASCII-36 introuvable (ni dépôt ni
+      `recall`).
+   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme. À cadrer
+   puis livrer en un lot.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
