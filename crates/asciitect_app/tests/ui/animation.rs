@@ -54,7 +54,6 @@ fn timeline_builds_independent_poses_and_layers_with_undo() {
     assert_eq!(w.state().editor.session.doc().layers().len(), 2);
 }
 
-
 #[test]
 fn the_name_field_never_renames_another_layer() {
     let mut w = window();
@@ -770,7 +769,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
 }
-
 
 #[test]
 fn adding_a_frame_past_the_budget_says_so_in_the_status_bar() {

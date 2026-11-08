@@ -180,10 +180,7 @@ fn every_tool_button_is_whole_beside_the_timeline() {
             window.state_mut().panels.animation.set_timeline_open(open);
             window.run();
             let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
-            let (status, timeline) = (
-                panel_rect(&window, "status_bar"),
-                panel_rect(&window, band),
-            );
+            let (status, timeline) = (panel_rect(&window, "status_bar"), panel_rect(&window, band));
             // The Select button is named after its variant: it is found whichever that is.
             for shape in SelectShape::ALL {
                 window.state_mut().editor.session.set_select_shape(shape);

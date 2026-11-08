@@ -2407,7 +2407,11 @@ fn opening_the_layer_section_leaves_the_glyph_sheet_where_it_was() {
         assert_eq!(window.get_by_label(&BarText::Fonts.show()).rect(), fonts);
         assert_eq!(window.get_by_label("Glyph A").rect(), glyph, "{size:?}");
         // The glyph editor keeps its place too: an open section only shortens its room.
-        assert_eq!(window.get_by_label("Glyph pixels").rect(), editor, "{size:?}");
+        assert_eq!(
+            window.get_by_label("Glyph pixels").rect(),
+            editor,
+            "{size:?}"
+        );
     }
 }
 
@@ -2456,7 +2460,6 @@ fn the_layer_section_reads_at_the_smallest_window() {
     let sheet = window.get_by_label("Glyph A").rect();
     assert!(sheet.bottom() <= first_row.top(), "{sheet:?} {first_row:?}");
 }
-
 
 #[test]
 fn unfolding_the_tracks_of_a_layer_moves_neither_the_frame_numbers_nor_the_rows_above() {

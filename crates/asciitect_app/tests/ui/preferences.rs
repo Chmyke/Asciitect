@@ -177,7 +177,10 @@ fn a_changed_setting_is_written_once_it_settles() {
         std::fs::read_to_string(&file).unwrap_or_default()
     );
     assert_eq!(stored.layers_height, window.state().panels.layers_height.0);
-    assert_eq!(stored.timeline_height, window.state().panels.timeline_height.0);
+    assert_eq!(
+        stored.timeline_height,
+        window.state().panels.timeline_height.0
+    );
 }
 
 #[test]
@@ -333,7 +336,10 @@ fn a_new_document_keeps_the_remembered_animation_settings() {
     let animation = &window.state().panels.animation;
     assert!(animation.onion, "onion skin stays on");
     assert!(!animation.looping, "looping stays off");
-    assert!(!animation.timeline_open(), "a drawing of one frame opens folded");
+    assert!(
+        !animation.timeline_open(),
+        "a drawing of one frame opens folded"
+    );
     wait_for_the_write(&mut window);
     let stored = preferences::load(&file);
     assert!(

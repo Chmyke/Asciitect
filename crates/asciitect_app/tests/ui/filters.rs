@@ -221,7 +221,10 @@ fn the_filters_button_ends_the_row_of_fonts_in_the_right_column() {
             .get_by_role_and_label(Role::Button, &EffectText::Filters.show())
             .rect();
         let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
-        assert!(button.left() > fonts.right(), "{size:?}: {button:?} {fonts:?}");
+        assert!(
+            button.left() > fonts.right(),
+            "{size:?}: {button:?} {fonts:?}"
+        );
         assert!(
             (button.center().y - fonts.center().y).abs() <= 1.0,
             "{size:?}: {button:?} {fonts:?}"

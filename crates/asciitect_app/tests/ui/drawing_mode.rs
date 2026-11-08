@@ -47,11 +47,7 @@ fn a_drawing_of_one_frame_shows_its_layers_and_the_typographer_without_the_timel
             .is_some()
     );
     assert!(window.query_by_label(&BarText::Fonts.show()).is_some());
-    assert!(
-        window
-            .query_by_label(&LayerText::Section.show())
-            .is_some()
-    );
+    assert!(window.query_by_label(&LayerText::Section.show()).is_some());
 }
 
 #[test]

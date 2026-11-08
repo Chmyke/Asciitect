@@ -403,12 +403,7 @@ fn nothing_of_the_typographer_column_can_be_clicked_under_the_panel() {
     let glyphs = window.state().editor.session.drawing_font().glyphs().len();
     window.get_by_label("Fonts…").click();
     window.run();
-    for gone in [
-        "Duplicate glyph",
-        "Layer",
-        "Fonts…",
-        "Glyph pixels",
-    ] {
+    for gone in ["Duplicate glyph", "Layer", "Fonts…", "Glyph pixels"] {
         assert!(
             window.query_by_label(gone).is_none(),
             "{gone} under the panel"

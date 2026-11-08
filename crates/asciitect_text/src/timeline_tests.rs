@@ -79,4 +79,3 @@ fn the_group_entries_read_as_the_menu_shows_them() {
         "Layer 3 content"
     );
 }
-
