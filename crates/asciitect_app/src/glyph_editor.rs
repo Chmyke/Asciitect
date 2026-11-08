@@ -107,7 +107,8 @@ impl GlyphEditor {
             ui.strong(FontsText::GlyphEditor.to_string());
             let name = FontsText::NewGlyph.to_string();
             let tip = shortcuts::tip(&name, &FontsText::WhatNewGlyph.show(), None);
-            if icons::labeled(ui, Icon::Plus, &name, &tip, true).clicked() {
+            // The header is narrow: the plus beside "Glyph editor" says it, the tooltip in words.
+            if icons::button_sized(ui, Icon::Plus, 24.0, &name, &tip, false, true).clicked() {
                 editor.session.finish_glyph_stroke();
                 self.character.clear();
                 self.error = None;

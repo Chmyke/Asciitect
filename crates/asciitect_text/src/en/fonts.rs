@@ -49,6 +49,8 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::Yours => "Yours".into(),
         F::NoneYetImport => "None yet. Import a font to keep it here.".into(),
         F::Import => "Import…".into(),
+        F::WhatSheetZoomIn => "shows the sheet of glyphs bigger".into(),
+        F::WhatSheetZoomOut => "shows the sheet of glyphs smaller".into(),
         F::WhatCloseGlyphWindow => "closes the characters".into(),
         F::WhatImport => "adds a font from a file".into(),
         F::WhatApplyFont => "keeps this font for the drawing".into(),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15 · 2026-11-08
+
+- **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.
+- **New** · Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.
+
 ## 0.1.14 · 2026-11-08
 
 - **New** · The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.

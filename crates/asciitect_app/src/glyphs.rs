@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-use asciitect_text::FontsText;
+use asciitect_text::{FontsText, Phrase};
 
 use crate::editor::{Editor, FontMark};
 use crate::{icons, theme, view, widgets};
@@ -640,7 +640,7 @@ fn zoom_row(ui: &mut Ui, heading: &str, zoom: u32, steps: &RangeInclusive<u32>) 
                 icons::Icon::ZoomIn,
                 ZOOM_BUTTON,
                 &bigger,
-                &bigger,
+                &crate::shortcuts::tip(&bigger, &FontsText::WhatSheetZoomIn.show(), None),
                 false,
                 enabled,
             )
@@ -658,7 +658,7 @@ fn zoom_row(ui: &mut Ui, heading: &str, zoom: u32, steps: &RangeInclusive<u32>) 
                 icons::Icon::ZoomOut,
                 ZOOM_BUTTON,
                 &smaller,
-                &smaller,
+                &crate::shortcuts::tip(&smaller, &FontsText::WhatSheetZoomOut.show(), None),
                 false,
                 enabled,
             )

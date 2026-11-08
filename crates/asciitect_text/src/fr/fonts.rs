@@ -49,6 +49,8 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::Yours => "Les vôtres".into(),
         F::NoneYetImport => "Aucune pour l'instant. Importez une police pour la garder ici.".into(),
         F::Import => "Importer…".into(),
+        F::WhatSheetZoomIn => "grossit la planche des glyphes".into(),
+        F::WhatSheetZoomOut => "réduit la planche des glyphes".into(),
         F::WhatCloseGlyphWindow => "ferme les caractères".into(),
         F::WhatImport => "ajoute une police depuis un fichier".into(),
         F::WhatApplyFont => "garde cette police pour le dessin".into(),

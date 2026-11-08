@@ -58,6 +58,8 @@ pub enum FontsText {
     NoneYetImport,
     /// The button that opens a font file of any kind.
     Import,
+    WhatSheetZoomIn,
+    WhatSheetZoomOut,
     WhatCloseGlyphWindow,
     WhatImport,
     WhatApplyFont,

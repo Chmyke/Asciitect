@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.15",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.",
+        "fr": "Les boutons ont fait régime : la plupart sont de simples icônes, et le survol de n'importe quel bouton dit ce qu'il fait et son raccourci, avec de nouvelles touches pour la timeline, les calques, la grille et plus encore."
+      },
+      {
+        "tag": "new",
+        "en": "Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.",
+        "fr": "Enregistrer ressemble enfin à une disquette plutôt qu'à un import, et la gomme comme le seau de peinture ont fait peau neuve, reconnaissables d'un coup d'œil."
+      }
+    ]
+  },
+  {
     "version": "0.1.14",
     "date": "2026-11-08",
     "items": [

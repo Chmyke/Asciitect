@@ -78,6 +78,16 @@ const NO_KEY: &[(&str, &str, &str)] = &[
     (ANY, "New glyph", "the glyph editor works with the mouse"),
     (
         ANY,
+        "Bigger glyphs",
+        "the size of the sheet, set once in a while",
+    ),
+    (
+        ANY,
+        "Smaller glyphs",
+        "the size of the sheet, set once in a while",
+    ),
+    (
+        ANY,
         "Duplicate glyph",
         "the glyph editor works with the mouse",
     ),
