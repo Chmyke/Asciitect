@@ -28,6 +28,7 @@ pub mod glyph_window;
 pub mod glyphs;
 pub mod icon;
 pub mod icons;
+pub mod key_cursor;
 pub mod language;
 pub mod layer_panel;
 pub mod layout;

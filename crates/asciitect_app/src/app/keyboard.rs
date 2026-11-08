@@ -93,6 +93,7 @@ impl App {
                         continue;
                     }
                     if key == Key::Escape && self.editor.session.cancel_pointer_gesture() {
+                        self.editor.key_cursor.pressed = None;
                         continue;
                     }
                     let commits = hit.is_some_and(|hit| hit.action == Action::PressRelease)
@@ -157,13 +158,60 @@ impl App {
         }
     }
 
-    /// Moves the cell cursor by `dx`, `dy` cells, eight times that when `shifted`. The cursor
-    /// itself arrives with the drawing by keys.
-    fn key_cursor_step(&mut self, _dx: i32, _dy: i32, _shifted: bool) {}
+    /// Moves the cell cursor by `dx`, `dy` cells, eight times that when `shifted`. The first
+    /// step puts it on the cell under the mouse, else on the middle of what is visible. While
+    /// a key press is held, the step is a move of the pointer with the button down. The view
+    /// scrolls to keep the cursor in sight.
+    fn key_cursor_step(&mut self, dx: i32, dy: i32, shifted: bool) {
+        let Some((area, image)) = self.canvas_geometry() else {
+            return;
+        };
+        let editor = &mut self.editor;
+        let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+        let visible = crate::view::uncovered(area, editor.overlay_right, editor.overlay_left);
+        let center = crate::view::cell_at(image, cols, rows, visible.center());
+        let hover = editor.hover;
+        editor
+            .key_cursor
+            .step(hover, center, dx, dy, shifted, cols, rows);
+        editor.key_cursor.drag(&mut editor.session);
+        self.reveal_key_cursor(area, image);
+    }
 
     /// Presses (or, the second time, releases) the cell under the cell cursor with the left
-    /// button, or the right one when `shifted`. It arrives with the drawing by keys.
-    fn key_press(&mut self, _shifted: bool) {}
+    /// button, or the right one when `shifted`. With no cursor yet, it is put where a first
+    /// step would put it.
+    fn key_press(&mut self, shifted: bool) {
+        if self.editor.key_cursor.at.is_none() && self.editor.key_cursor.pressed.is_none() {
+            self.key_cursor_step(0, 0, false);
+        }
+        let button = if shifted {
+            asciitect_core::Button::Right
+        } else {
+            asciitect_core::Button::Left
+        };
+        let editor = &mut self.editor;
+        editor.key_cursor.press(&mut editor.session, button);
+    }
+
+    /// Where the canvas and the drawing lay in the last frame.
+    fn canvas_geometry(&self) -> Option<(egui::Rect, egui::Rect)> {
+        Some((self.editor.canvas_area?, self.editor.canvas_image?))
+    }
+
+    /// Scrolls the view so that the cell cursor is inside the part of the canvas in sight.
+    fn reveal_key_cursor(&mut self, area: egui::Rect, image: egui::Rect) {
+        let editor = &mut self.editor;
+        let Some((x, y)) = editor.key_cursor.at else {
+            return;
+        };
+        let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+        let visible = crate::view::uncovered(area, editor.overlay_right, editor.overlay_left);
+        let cell = crate::view::cells_rect(image, cols, rows, x, y, 1, 1);
+        let ppp = editor.canvas_ppp;
+        let image_px = image.size() * ppp / editor.view.zoom;
+        crate::view::reveal(&mut editor.view, visible, image_px, ppp, cell);
+    }
 }
 
 /// How many cells the cursor keys move a selection with Shift held.

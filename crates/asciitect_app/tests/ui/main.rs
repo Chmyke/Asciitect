@@ -28,6 +28,7 @@ mod glyphs;
 mod gradient;
 mod help_search;
 mod key_actions;
+mod key_drawing;
 mod layer_panel;
 mod layout;
 mod layouts;
