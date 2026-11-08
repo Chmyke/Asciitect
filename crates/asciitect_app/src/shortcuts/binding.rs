@@ -47,6 +47,17 @@ const SHIFT: &str = "shift+"; // text-ok
 const DIGIT: &str = "digit:"; // text-ok
 const CHAR: &str = "char:"; // text-ok
 
+// A sign the file cannot hold as it is (a space is trimmed away, a bar separates the two slots)
+// is written by name.
+const SIGN_NAMES: [(char, &str); 2] = [(' ', "space"), ('|', "bar")]; // text-ok
+
+fn sign_name(sign: char) -> String {
+    match SIGN_NAMES.iter().find(|(named, _)| *named == sign) {
+        Some((_, name)) => (*name).to_owned(),
+        None => sign.to_string(),
+    }
+}
+
 impl Binding {
     /// How the binding is stored in the preferences: "ctrl+shift+s", "f2", "digit:3",
     /// "shift+digit:3", "char:#".
@@ -65,7 +76,7 @@ impl Binding {
                 let shift = if shift { SHIFT } else { "" }; // text-ok
                 format!("{shift}{DIGIT}{digit}")
             }
-            Self::Char(sign) => format!("{CHAR}{sign}"),
+            Self::Char(sign) => format!("{CHAR}{}", sign_name(sign)),
         }
     }
 
@@ -73,8 +84,13 @@ impl Binding {
     pub fn from_text(text: &str) -> Option<Binding> {
         if let Some(sign) = text.strip_prefix(CHAR) {
             let mut chars = sign.chars();
-            let sign = chars.next().filter(|_| chars.next().is_none())?;
-            return Some(Self::Char(sign));
+            return match (chars.next()?, chars.next()) {
+                (sign, None) if !matches!(sign, ' ' | '|') => Some(Self::Char(sign)),
+                _ => SIGN_NAMES
+                    .iter()
+                    .find(|(_, name)| *name == sign)
+                    .map(|(sign, _)| Self::Char(*sign)),
+            };
         }
         let (command, rest) = match text.strip_prefix(CTRL) {
             Some(rest) => (true, rest),

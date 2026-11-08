@@ -1380,6 +1380,29 @@ mod tests {
     }
 
     #[test]
+    fn bar_and_space_signs_survive_the_file() {
+        use crate::shortcuts::{Action, Binding};
+        for sign in ['|', ' '] {
+            for slots in [
+                [Some(Binding::Char(sign)), None],
+                [None, Some(Binding::Char(sign))],
+                [Some(Binding::Char(sign)), Some(Binding::Char('#'))],
+            ] {
+                let prefs = Preferences {
+                    shortcuts: Overrides(vec![(Action::ToggleGrid, slots)]),
+                    ..Preferences::default()
+                };
+                let text = prefs.to_text();
+                assert_eq!(Preferences::from_text(&text), prefs, "{text:?}");
+            }
+        }
+        let ambiguous = "asciitect-preferences 1
+shortcut toggle-grid f9|f8|f7
+";
+        assert!(Preferences::from_text(ambiguous).shortcuts.0.is_empty());
+    }
+
+    #[test]
     fn bad_shortcut_lines_are_ignored() {
         use crate::shortcuts::{self, Action};
         let text = "asciitect-preferences 1\n\
