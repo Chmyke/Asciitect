@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use asciitect_core::effects::{Effect, ParamValue};
+use asciitect_core::effects::{Effect, ParamValue, at};
 use asciitect_core::{
-    Cell, ColorId, Document, Font, GlyphId, Group, Ink, LiveEffect, Palette, Rgb,
+    Cell, CellRect, ColorId, Document, Font, GlyphId, Group, Ink, LiveEffect, Palette, Property,
+    Rgb, Value,
 };
 use asciitect_io::{GifOptions, GifPlayback, export_gif};
-use asciitect_render::{render_frame, render_grid};
+use asciitect_render::{render_frame, render_grid, render_reduced_only, render_thumbnail};
 
 const HASH: GlyphId = GlyphId(1);
 const AT: GlyphId = GlyphId(2);
@@ -114,4 +115,132 @@ fn flatten_render_frame_and_gif_agree_with_effects() {
         let y = (x + 1) % 2;
         frames[1].get(x, y) != raw.get(x, y)
     }));
+}
+
+/// `drawing`, with motion effects: a Wave on the group, Scatter keyed then Trails on the bottom
+/// layer, a pose on the top one.
+fn moving() -> Document {
+    let mut doc = drawing();
+    let mut wave = LiveEffect::new(Effect::Wave);
+    assert!(wave.set(at::wave::AMPLITUDE, None, ParamValue::Number(1)));
+    assert!(wave.set(at::wave::WAVELENGTH, None, ParamValue::Number(3)));
+    assert!(wave.set(at::wave::SPEED, None, ParamValue::Number(100)));
+    doc.layer_mut(2).unwrap().motion.effects.push(wave);
+    let mut scatter = LiveEffect::new(Effect::Scatter);
+    assert!(scatter.set(at::scatter::AMOUNT, Some(0), ParamValue::Number(0)));
+    assert!(scatter.set(at::scatter::AMOUNT, Some(3), ParamValue::Number(100)));
+    assert!(scatter.set(at::scatter::DISTANCE, None, ParamValue::Number(2)));
+    let effects = &mut doc.layer_mut(0).unwrap().motion.effects;
+    effects.push(scatter);
+    effects.push(LiveEffect::new(Effect::Trails));
+    assert!(
+        doc.layer_mut(1)
+            .unwrap()
+            .motion
+            .set(Property::Position, None, Value::Point((1, 0)))
+    );
+    doc.validate().unwrap();
+    doc
+}
+
+/// A document of one layer, without effects, whose frames hold `doc`'s flattened frames.
+fn baked(doc: &Document) -> Document {
+    let mut out = Document::new(doc.cols(), doc.rows(), doc.font.clone()).unwrap();
+    out.palette = doc.palette.clone();
+    for _ in 1..doc.frames().len() {
+        out.add_frame(100);
+    }
+    for frame in 0..doc.frames().len() {
+        *out.cel_mut(0, frame).unwrap() = doc.flatten(frame).unwrap();
+    }
+    out
+}
+
+#[test]
+fn motion_effects_render_the_same_everywhere() {
+    let doc = moving();
+    let flat = baked(&doc);
+    let gif = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(gif.bytes)).unwrap();
+    let whole = CellRect {
+        x: 0,
+        y: 0,
+        w: doc.cols(),
+        h: doc.rows(),
+    };
+    let mut moved = false;
+    for frame in 0..4 {
+        let grid = doc.flatten(frame).unwrap();
+        moved |= doc
+            .evaluate(frame)
+            .unwrap()
+            .layers
+            .iter()
+            .any(|p| p.moved.is_some());
+        let rendered = render_frame(&doc, frame, 1).unwrap();
+        assert_eq!(
+            rendered,
+            render_grid(&grid, &doc.font, doc.cell_shape(), &doc.palette, 1).unwrap(),
+            "frame {frame}"
+        );
+        assert_eq!(rendered, render_frame(&flat, frame, 1).unwrap());
+        assert_eq!(
+            render_thumbnail(&doc, frame, (320, 200)).unwrap(),
+            rendered,
+            "thumbnail of frame {frame}"
+        );
+        assert_eq!(
+            render_thumbnail(&doc, frame, (5, 4)).unwrap(),
+            render_thumbnail(&flat, frame, (5, 4)).unwrap(),
+            "small thumbnail of frame {frame}"
+        );
+        // The onion skin and a canvas too large to show whole read the reduced render.
+        assert_eq!(
+            render_reduced_only(&doc, frame, whole, doc.cell_shape(), 3, None).unwrap(),
+            render_reduced_only(&flat, frame, whole, doc.cell_shape(), 3, None).unwrap(),
+            "reduced frame {frame}"
+        );
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &rendered, "frame {frame} of the GIF");
+    }
+    assert!(moved, "a motion effect moves cells");
+    // The motion shows: some frame differs from its drawing stacked without effects.
+    let plain = {
+        let mut plain = doc.clone();
+        for layer in 0..3 {
+            plain.layer_mut(layer).unwrap().motion.effects.clear();
+        }
+        plain
+    };
+    assert!((0..4).any(|f| {
+        let mut still = doc.clone();
+        for layer in 0..3 {
+            still
+                .layer_mut(layer)
+                .unwrap()
+                .motion
+                .effects
+                .retain(|live| !live.effect.moves());
+        }
+        still.flatten(f) != doc.flatten(f) && plain.flatten(f) != doc.flatten(f)
+    }));
+}
+
+#[test]
+fn two_gif_exports_of_a_moving_drawing_are_the_same_bytes() {
+    let doc = moving();
+    let options = GifOptions {
+        scale: 2,
+        looping: true,
+    };
+    let first = export_gif(&doc, options).unwrap();
+    let second = export_gif(&doc.clone(), options).unwrap();
+    assert_eq!(first.bytes, second.bytes);
 }

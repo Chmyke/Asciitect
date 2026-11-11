@@ -704,6 +704,8 @@ impl Document {
         let geo = self.geometry();
         stack(composition.layers.iter().map(|placed| {
             match replace {
+                // A cell not written yet has no place in a moved grid: it goes through the
+                // colour effects alone.
                 Some((replaced, cell)) if replaced == placed.layer => Some(
                     placed
                         .effects
@@ -711,9 +713,9 @@ impl Document {
                         .map_or(cell, |chain| chain.apply(cell)),
                 ),
                 _ => self.posed_cell(
-                    self.cel(placed.layer, frame)?,
+                    self.placed_grid(placed, frame)?,
                     &placed.posing,
-                    placed.effects.as_deref(),
+                    placed.cell_effects(),
                     &geo,
                     x,
                     y,
@@ -761,7 +763,7 @@ impl Document {
         let grids: Vec<&Grid> = placed
             .iter()
             .map(|placed| {
-                self.cel(placed.layer, frame)
+                self.placed_grid(placed, frame)
                     .filter(|grid| (grid.cols(), grid.rows()) == (self.cols, self.rows))
             })
             .collect::<Option<_>>()?;
@@ -772,7 +774,7 @@ impl Document {
             let visible: Vec<(&[Cell], Option<&Chain>)> = grids
                 .iter()
                 .zip(placed)
-                .map(|(grid, placed)| (grid.cells(), placed.effects.as_deref()))
+                .map(|(grid, placed)| (grid.cells(), placed.cell_effects()))
                 .collect();
             let cols = self.cols as usize;
             for y in rect.y as usize..(rect.y + rect.h) as usize {
@@ -788,7 +790,7 @@ impl Document {
             for y in rect.y as i32..(rect.y + rect.h) as i32 {
                 for x in rect.x as i32..(rect.x + rect.w) as i32 {
                     cells.push(stack(placed.iter().zip(&grids).map(|(placed, grid)| {
-                        self.posed_cell(grid, &placed.posing, placed.effects.as_deref(), &geo, x, y)
+                        self.posed_cell(grid, &placed.posing, placed.cell_effects(), &geo, x, y)
                     }))?);
                 }
             }

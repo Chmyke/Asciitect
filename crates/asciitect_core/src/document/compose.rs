@@ -8,12 +8,14 @@
 //! A layer in groups goes through its groups' poses, outermost first, then its own: the same
 //! cells as the group's content stacked, then posed as one layer (spec R4 5.1). Before any pose,
 //! a cell goes through the live effects of the layer, then of its groups, innermost first
-//! (spec R5b): one chain per layer and frame, `effects_at`.
+//! (spec R5b): one chain per layer and frame, `effects_at`. A layer whose stack holds a motion
+//! effect that moves something (R5c) is read whole instead, once per composition: `Placed::moved`
+//! is its final grid, which `placed_grid` gives every reader, and no chain applies to it.
 
 use std::sync::Arc;
 
 use super::Document;
-use crate::effects::Chain;
+use crate::effects::{Chain, LiveEffect, shown};
 use crate::turn::turned_glyph;
 use crate::{Cell, CellGeometry, CellPoint, CellRect, Grid, Property, Turn};
 
@@ -214,9 +216,24 @@ pub struct Placed {
     /// Whether a layer or group inside `fading` fades too: then the layer fades on its own,
     /// in a stratum of its own, rather than merged with its neighbours.
     pub fades_inside: bool,
-    /// The live effects of the layer and its groups at the frame, read before the pose; `None`
-    /// when they change nothing.
+    /// The colour effects of the layer and its groups at the frame, read before the pose; `None`
+    /// when they change nothing. With `moved`, they serve only a cell standing for the drawing's
+    /// (a preview): `moved` holds them already.
     pub effects: Option<Arc<Chain>>,
+    /// The layer's drawing at the frame through its whole stack and its groups', motion effects
+    /// and colour effects alike, before the pose; `None` when no motion effect moves anything
+    /// there, and the cells then go through `effects` one by one.
+    pub moved: Option<Arc<Grid>>,
+}
+
+impl Placed {
+    /// The chain the cells of `Document::placed_grid` go through: none for a grid already moved.
+    pub(crate) fn cell_effects(&self) -> Option<&Chain> {
+        match self.moved {
+            Some(_) => None,
+            None => self.effects.as_deref(),
+        }
+    }
 }
 
 /// Layers that fade as one, merged by the rule of `flatten`.
@@ -302,6 +319,48 @@ impl Document {
         (!made.is_identity()).then(|| Arc::new(made))
     }
 
+    /// The live effects of layer `layer` and its groups up to `top` (not included), as
+    /// `effects_below` reads them: the layer's, then its groups', innermost first.
+    fn stack_below(&self, layer: usize, top: Option<usize>) -> impl Iterator<Item = &LiveEffect> {
+        self.chain(layer, top)
+            .into_iter()
+            .rev()
+            .flat_map(|l| self.layers[l].motion.effects.iter())
+    }
+
+    /// Whether a motion effect is switched on in the stack of layer `layer` or of its groups.
+    pub fn moves(&self, layer: usize) -> bool {
+        layer < self.layers.len()
+            && self
+                .stack_below(layer, None)
+                .any(|live| live.on && live.effect.moves())
+    }
+
+    /// The grid layer `layer` shows at frame `frame` through its stack and its groups' up to `top`
+    /// (not included), when a motion effect moves something there (`effects::shown`).
+    fn moved_below(&self, layer: usize, frame: usize, top: Option<usize>) -> Option<Arc<Grid>> {
+        // A layer without a motion effect on keeps today's path, without collecting its stack.
+        if !self
+            .stack_below(layer, top)
+            .any(|live| live.on && live.effect.moves())
+        {
+            return None;
+        }
+        let stack: Vec<&LiveEffect> = self.stack_below(layer, top).collect();
+        let cel_at = |f: usize| self.cel(layer, f);
+        shown(&stack, frame, &cel_at, &self.palette, &self.font).map(Arc::new)
+    }
+
+    /// The drawing of `placed` at frame `frame` as the composition reads it: its grid moved by
+    /// its stack, else its cel. The only way to the cells of a placed layer; they then go through
+    /// `Placed::cell_effects`.
+    pub fn placed_grid<'a>(&'a self, placed: &'a Placed, frame: usize) -> Option<&'a Grid> {
+        match &placed.moved {
+            Some(grid) => Some(grid),
+            None => self.cel(placed.layer, frame),
+        }
+    }
+
     /// `effects_at` as the screen shows layer `layer` while `only` is in solo: the groups that
     /// hold `only` are left out, as `flatten_rect_only` leaves them out.
     pub fn effects_only(
@@ -329,6 +388,7 @@ impl Document {
             fading: None,
             fades_inside: false,
             effects: self.effects_only(layer, frame, only),
+            moved: self.moved_below(layer, frame, only.and_then(|only| self.parent(only))),
         }
     }
 
@@ -344,8 +404,9 @@ impl Document {
     }
 
     /// Layer `layer` placed at frame `frame`, its groups counted up to `top` (not included);
-    /// `None` when it shows nothing there: a group, or an opacity of 0.
-    fn place(&self, layer: usize, frame: usize, top: Option<usize>) -> Option<Placed> {
+    /// `None` when it shows nothing there: a group, or an opacity of 0. `still`, it is read
+    /// without its motion effects nor its groups'.
+    fn place(&self, layer: usize, frame: usize, top: Option<usize>, still: bool) -> Option<Placed> {
         if self.layers.get(layer)?.group.is_some() {
             return None;
         }
@@ -367,23 +428,44 @@ impl Document {
             fading,
             fades_inside,
             effects: self.effects_below(layer, frame, top),
+            moved: if still {
+                None
+            } else {
+                self.moved_below(layer, frame, top)
+            },
         })
     }
 
     /// The visible layers of frame `frame`, top first, each with its poses and opacity there.
     pub(super) fn placed(&self, frame: usize) -> impl Iterator<Item = Placed> + '_ {
+        self.placed_with(frame, None)
+    }
+
+    /// `placed`, layer `still` read without its motion effects (`placed_still`).
+    fn placed_with(&self, frame: usize, still: Option<usize>) -> impl Iterator<Item = Placed> + '_ {
         (0..self.layers.len())
             .rev()
             .filter(|&layer| self.shown(layer))
-            .filter_map(move |layer| self.place(layer, frame, None))
+            .filter_map(move |layer| self.place(layer, frame, None, Some(layer) == still))
     }
 
     /// `placed`, or with `only`, that layer alone whatever its eye says; for a group, its
     /// content as its own eyes show it, through the group's poses and opacity: the screen of a
     /// layer in solo. The groups that hold `only` are left out.
     pub(super) fn placed_only(&self, frame: usize, only: Option<usize>) -> Vec<Placed> {
+        self.placed_still(frame, only, None)
+    }
+
+    /// `placed_only`, layer `still` (and it alone) read without its motion effects nor its
+    /// groups': how the canvas shows the layer under a gesture.
+    pub fn placed_still(
+        &self,
+        frame: usize,
+        only: Option<usize>,
+        still: Option<usize>,
+    ) -> Vec<Placed> {
         let Some(only) = only else {
-            return self.placed(frame).collect();
+            return self.placed_with(frame, still).collect();
         };
         let outer = self.parent(only);
         self.subtree(only)
@@ -395,7 +477,7 @@ impl Document {
                         .into_iter()
                         .all(|l| self.layers[l].visible)
             })
-            .filter_map(|layer| self.place(layer, frame, outer))
+            .filter_map(|layer| self.place(layer, frame, outer, Some(layer) == still))
             .collect()
     }
 
@@ -459,11 +541,11 @@ impl Document {
         if !inside {
             return None;
         }
-        let grid = self.cel(placed.layer, frame)?;
+        let grid = self.placed_grid(placed, frame)?;
         self.posed_cell(
             grid,
             &placed.posing,
-            placed.effects.as_deref(),
+            placed.cell_effects(),
             &self.geometry(),
             x,
             y,
@@ -769,6 +851,7 @@ mod tests {
             fading: None,
             fades_inside: false,
             effects: None,
+            moved: None,
         };
         assert_eq!(placed.posing.quarter(), 2);
         assert_eq!(doc.placed_cell(&placed, 0, 4, 4), Some(inked(HORIZONTAL)));
