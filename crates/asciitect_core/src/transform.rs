@@ -134,8 +134,10 @@ pub fn transform<T: Copy + PartialEq>(
     if out_w * out_h > MOST_CELLS as f64 {
         return None;
     }
-    let x0 = (left / cw + EPSILON).round();
-    let y0 = (top / ch + EPSILON).round();
+    // On a half cell, the corner goes up and left: a cell of the result takes the source cell
+    // whose left or top border its middle lies on, so the box then covers the shape.
+    let x0 = (left / cw - EPSILON).round();
+    let y0 = (top / ch - EPSILON).round();
     let (out_w, out_h) = (out_w as u32, out_h as u32);
     let samples = (1.0 / t.scale_x.abs())
         .max(1.0 / t.scale_y.abs())

@@ -20,7 +20,7 @@ mod text;
 pub use colors::Well;
 pub use effects::TrackId;
 pub use gradient::GradientSettings;
-pub use selection::{PasteNotice, SelectionPreview};
+pub use selection::{PasteNotice, SelectionPreview, TransformFrame};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -2847,6 +2847,85 @@ mod tests {
         s.undo();
         assert_eq!(s.doc().layers().len(), 1);
         assert!(!s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "back");
+    }
+
+    fn scaled(scale_x: f64, scale_y: f64) -> crate::transform::Transform {
+        crate::transform::Transform {
+            scale_x,
+            scale_y,
+            angle: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_transformation_floats_until_placed_and_escape_gives_the_cells_back() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        put(&mut s, 1, 0, 35);
+        let before = s.doc().clone();
+        select(&mut s, (0, 0), (1, 0));
+        s.transform_selection(scaled(-1.0, 1.0), (0, 0));
+        assert!(s.is_transforming());
+        assert_eq!(s.doc(), &before, "nothing written yet");
+        assert_eq!(s.selection_preview_at(0, 0).unwrap().ink.unwrap().glyph.0, 35);
+        s.clear_selection();
+        assert!(!s.has_floating_selection());
+        assert_eq!(s.doc(), &before, "Escape gives them back");
+        assert!(s.selection().is_some(), "and keeps the selection");
+        s.transform_selection(scaled(-1.0, 1.0), (0, 0));
+        s.commit_floating();
+        assert_eq!((glyph_at(&s, 0, 0), glyph_at(&s, 1, 0)), (Some(35), Some(65)));
+        s.undo();
+        assert_eq!(s.doc(), &before, "one undo step");
+    }
+
+    #[test]
+    fn a_chain_of_transformations_starts_again_from_the_cells_each_time() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        put(&mut s, 1, 0, 35);
+        put(&mut s, 2, 0, 65);
+        put(&mut s, 3, 0, 35);
+        let before = s.doc().clone();
+        select(&mut s, (0, 0), (3, 0));
+        s.transform_selection(scaled(0.25, 1.0), (0, 0));
+        s.transform_selection(crate::transform::Transform::IDENTITY, (0, 0));
+        s.commit_floating();
+        assert_eq!(s.doc(), &before, "shrunk to one cell and back: nothing lost");
+    }
+
+    #[test]
+    fn the_frame_moves_with_the_floating_cells_and_an_offset_moves_the_result() {
+        let mut s = session();
+        put(&mut s, 1, 1, 65);
+        select(&mut s, (1, 1), (1, 1));
+        let frame = s.transform_frame().unwrap();
+        assert_eq!((frame.x, frame.y, frame.w, frame.h), (1, 1, 1, 1));
+        s.transform_selection(scaled(2.0, 1.0), (1, 0));
+        let frame = s.transform_frame().unwrap();
+        assert_eq!((frame.x, frame.y), (1, 1), "the box before the transformation");
+        assert_eq!(frame.offset, (1, 0));
+        // Two cells wide about the middle of (1, 1), a half cell going left: (0, 1) and (1, 1);
+        // moved one cell right by the offset: (1, 1) and (2, 1).
+        s.commit_floating();
+        for x in [1, 2] {
+            assert_eq!(glyph_at(&s, x, 1), Some(65), "({x}, 1)");
+        }
+        assert_eq!(glyph_at(&s, 0, 1), None);
+        assert_eq!(glyph_at(&s, 3, 1), None);
+    }
+
+    #[test]
+    fn a_locked_layer_refuses_a_transformation() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        select(&mut s, (0, 0), (0, 0));
+        let mut doc = s.doc().clone();
+        doc.layer_mut(0).unwrap().locked = true;
+        let mut s = Session::new(doc);
+        s.select_region(Region::rect(0, 0, 1, 1).unwrap());
+        s.transform_selection(scaled(2.0, 2.0), (0, 0));
+        assert!(!s.has_floating_selection());
     }
 
     #[test]

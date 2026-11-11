@@ -66,7 +66,7 @@ pub use region::{Edge, Outline, Region};
 pub use session::{
     Brush, Button, Combine, FillMode, GradientSettings, LayerHandle, PasteNotice, RectShape,
     Refused, SelectShape, SelectionPreview, Session, ShapeWrite, StateId, TextCursor, TextShape,
-    Tool, ToolSettings, TrackId, ViewId, Well,
+    Tool, ToolSettings, TrackId, TransformFrame, ViewId, Well,
 };
 pub use shape::{
     ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, flood_cells_within, line_cells,
