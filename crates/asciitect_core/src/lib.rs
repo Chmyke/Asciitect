@@ -30,6 +30,7 @@ mod session;
 mod shape;
 mod text_art;
 mod turn;
+pub mod transform;
 
 pub use anchor::{Align, Anchor};
 pub use big_pixels::big_pixels;
