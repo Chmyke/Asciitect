@@ -396,6 +396,24 @@ impl Region {
         })
     }
 
+    /// The cells both this region and `other` hold; `None` when they share none.
+    pub fn intersection(&self, other: &Region) -> Option<Region> {
+        let left = self.x.max(other.x);
+        let top = self.y.max(other.y);
+        let right = (i64::from(self.x) + i64::from(self.w)).min(i64::from(other.x) + i64::from(other.w));
+        let bottom = (i64::from(self.y) + i64::from(self.h)).min(i64::from(other.y) + i64::from(other.h));
+        if right <= i64::from(left) || bottom <= i64::from(top) {
+            return None;
+        }
+        let (w, h) = ((right - i64::from(left)) as u32, (bottom - i64::from(top)) as u32);
+        if self.is_rect() && other.is_rect() {
+            return Region::rect(left, top, w, h);
+        }
+        Region::from_predicate(left, top, w, h, |cx, cy| {
+            self.contains((cx, cy)) && other.contains((cx, cy))
+        })
+    }
+
     /// The cells of the region inside the canvas `0..cols` by `0..rows`; `None` when none is.
     pub fn clipped(&self, cols: u32, rows: u32) -> Option<Region> {
         let left = i64::from(self.x).max(0);

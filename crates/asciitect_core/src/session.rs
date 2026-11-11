@@ -35,7 +35,7 @@ use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BoxStyle, BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document,
     GlyphId, History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb,
-    check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
+    check_cells, flood_cells_within, footprint, line_cells, matching_cells, mirrored_writes,
     square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 
@@ -69,6 +69,18 @@ pub enum Tool {
     Reference,
     /// Moves, turns or scales the current layer by dragging on the canvas; writes no cell.
     MoveLayer,
+}
+
+impl Tool {
+    /// Whether choosing this tool drops the selection: the tools that draw by hand do. The fill
+    /// and the gradient keep it, to paint inside it; the picker and the tools that write no
+    /// cell keep it too.
+    pub fn drops_selection(self) -> bool {
+        matches!(
+            self,
+            Tool::Pencil | Tool::Eraser | Tool::Rect | Tool::Ellipse | Tool::Text
+        )
+    }
 }
 
 /// What a drag of the Move layer tool changes on the layer's motion.
@@ -141,6 +153,8 @@ pub enum Combine {
     Add,
     /// The shape is taken out of the selection (Alt held).
     Remove,
+    /// Only the cells both the shape and the selection hold stay (Shift and Alt held).
+    Intersect,
 }
 
 /// A mouse button that can lead a pointer gesture.
@@ -729,13 +743,14 @@ impl Session {
         self.mark(Dirty::All);
     }
 
-    /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
+    /// Makes `frame` the edited frame, dropping any floating paste and keeping the selection,
+    /// the same cells on that frame, as `set_layer` does; returns
     /// false, changing nothing, if there is no such frame. It ends the notices of a refusal, so
     /// that coming back to the frame does not revive them.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
-            self.finish_cel_edit();
+            self.settle_cel_edit();
             self.erase_refused = None;
             self.refused = None;
             self.frame = frame;
@@ -2130,13 +2145,20 @@ impl Session {
             let Some(grid) = self.doc.cel(layer, frame) else {
                 continue;
             };
+            // A selection keeps the fill inside it, as a fence: a press outside fills nothing.
+            let selection = self.selection.as_ref();
+            let inside = |cell: (i32, i32)| selection.is_none_or(|region| region.contains(cell));
             let copies: Vec<(Reflection, Vec<(i32, i32)>)> = presses
                 .iter()
                 .map(|&(reflection, at, model)| {
-                    let region = if self.fill.everywhere {
-                        matching_cells(grid, model, self.mask)
+                    let region = if !inside(at) {
+                        Vec::new()
+                    } else if self.fill.everywhere {
+                        let mut found = matching_cells(grid, model, self.mask);
+                        found.retain(|&cell| inside(cell));
+                        found
                     } else {
-                        flood_cells(grid, at, self.mask)
+                        flood_cells_within(grid, at, self.mask, inside)
                     };
                     (reflection, region)
                 })
@@ -2672,6 +2694,87 @@ mod tests {
         click(&mut s, 0, 0);
         assert!(s.doc().cel(0, 0).unwrap().get(0, 0).unwrap().is_empty());
         assert!(!s.doc().cel(1, 0).unwrap().get(0, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_selection_stays_the_same_cells_on_another_frame() {
+        let mut s = session();
+        s.insert_frame(false).unwrap();
+        select(&mut s, (1, 1), (3, 2));
+        let made = s.selection().cloned();
+        assert!(s.set_frame(0));
+        assert_eq!(s.selection(), made.as_ref());
+    }
+
+    #[test]
+    fn shift_and_alt_keep_what_the_two_shapes_share() {
+        let mut s = session();
+        select(&mut s, (0, 0), (2, 2));
+        s.set_combine(Combine::Intersect);
+        select(&mut s, (1, 1), (4, 3));
+        assert_eq!(
+            s.selection(),
+            Some(&Region::from(CellRect { x: 1, y: 1, w: 2, h: 2 }))
+        );
+        s.set_combine(Combine::Intersect);
+        select(&mut s, (5, 0), (5, 0));
+        assert_eq!(s.selection(), None, "nothing shared, nothing left");
+    }
+
+    #[test]
+    fn a_tool_that_draws_drops_the_selection_the_fill_keeps_it() {
+        let mut s = session();
+        select(&mut s, (0, 0), (1, 1));
+        s.set_tool(Tool::Fill);
+        assert!(s.selection().is_some(), "the fill paints inside it");
+        s.set_tool(Tool::Gradient);
+        s.set_tool(Tool::Picker);
+        assert!(s.selection().is_some());
+        s.set_tool(Tool::Pencil);
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn choosing_a_tool_that_draws_puts_floating_cells_down() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        select(&mut s, (0, 0), (0, 0));
+        s.copy();
+        s.paste(2, 0);
+        assert!(s.has_floating_selection());
+        s.set_tool(Tool::Rect);
+        assert!(!s.has_floating_selection());
+        assert_eq!(glyph_at(&s, 2, 0), Some(65), "put down where it was pasted");
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn the_fill_stays_inside_the_selection() {
+        let mut s = session();
+        select(&mut s, (1, 1), (2, 2));
+        s.set_tool(Tool::Fill);
+        s.brush.glyph = Some(GlyphId(35));
+        click(&mut s, 1, 1);
+        for y in 0..4 {
+            for x in 0..6 {
+                let inside = (1..=2).contains(&x) && (1..=2).contains(&y);
+                assert_eq!(glyph_at(&s, x, y).is_some(), inside, "({x}, {y})");
+            }
+        }
+        click(&mut s, 5, 3);
+        assert_eq!(glyph_at(&s, 5, 3), None, "a press outside fills nothing");
+    }
+
+    #[test]
+    fn the_fill_everywhere_stays_inside_the_selection_too() {
+        let mut s = session();
+        select(&mut s, (0, 0), (0, 3));
+        s.set_tool(Tool::Fill);
+        s.fill.everywhere = true;
+        s.brush.glyph = Some(GlyphId(35));
+        click(&mut s, 0, 0);
+        assert_eq!(glyph_at(&s, 0, 3), Some(35));
+        assert_eq!(glyph_at(&s, 3, 3), None);
     }
 
     #[test]

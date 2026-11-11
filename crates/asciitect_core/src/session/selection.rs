@@ -35,6 +35,8 @@ fn combined(before: Option<&Region>, shape: Option<Region>, combine: Combine) ->
         (Combine::Remove, Some(before), Some(shape)) => before.minus(&shape),
         (Combine::Remove, before, None) => before.cloned(),
         (Combine::Remove, None, Some(_)) => None,
+        (Combine::Intersect, Some(before), Some(shape)) => before.intersection(&shape),
+        (Combine::Intersect, _, _) => None,
     }
 }
 
@@ -236,7 +238,11 @@ impl Session {
         self.finish_glyph_stroke();
         self.cancel_big_text();
         if self.tool != tool {
-            self.cancel_selection_gesture();
+            if tool.drops_selection() {
+                self.deselect();
+            } else {
+                self.cancel_selection_gesture();
+            }
         }
         self.end_text();
         self.erase_refused = None;
@@ -554,6 +560,21 @@ impl Session {
         self.set_selection(Region::rect(0, 0, self.doc.cols(), self.doc.rows()));
     }
 
+    /// Puts down whatever floats, as Apply does, then drops the selection: what choosing a tool
+    /// that draws, or clicking the Select tool again, does.
+    pub fn deselect(&mut self) {
+        if self.drag().is_some_and(|drag| drag.tool == Tool::Select) && self.floating.is_none() {
+            self.cancel_selection_gesture();
+        }
+        self.commit_floating();
+        self.set_selection(None);
+    }
+
+    /// Whether there is something `deselect` would drop: a selection or floating cells.
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some() || self.floating.is_some()
+    }
+
     /// Drops the selection; while pasted cells float or a selection is being dragged, only
     /// discards that.
     pub fn clear_selection(&mut self) {
@@ -585,7 +606,7 @@ impl Session {
             Some(drag) if drag.tool == Tool::Select && drag.select_shape == SelectShape::Rect => {
                 match drag.combine {
                     Combine::Replace => self.clip_rect(drag.start, drag.last).map(Region::from),
-                    Combine::Add | Combine::Remove => drag.combined.clone(),
+                    Combine::Add | Combine::Remove | Combine::Intersect => drag.combined.clone(),
                 }
             }
             _ => self.selection.clone(),

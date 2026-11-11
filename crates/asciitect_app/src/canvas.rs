@@ -495,10 +495,12 @@ fn egui_button(button: Button) -> PointerButton {
     }
 }
 
-/// How a Select gesture meets the selection when `modifiers` are held: Alt removes, with or
-/// without Shift; Shift alone adds; nothing replaces.
+/// How a Select gesture meets the selection when `modifiers` are held, as in Photoshop: Shift
+/// adds, Alt removes, both keep what the two share; nothing replaces.
 fn combine(modifiers: Modifiers) -> Combine {
-    if modifiers.alt {
+    if modifiers.alt && modifiers.shift {
+        Combine::Intersect
+    } else if modifiers.alt {
         Combine::Remove
     } else if modifiers.shift {
         Combine::Add
@@ -1263,7 +1265,7 @@ mod tests {
         assert_eq!(combine(Modifiers::NONE), Combine::Replace);
         assert_eq!(combine(Modifiers::SHIFT), Combine::Add);
         assert_eq!(combine(Modifiers::ALT), Combine::Remove);
-        assert_eq!(combine(Modifiers::SHIFT | Modifiers::ALT), Combine::Remove);
+        assert_eq!(combine(Modifiers::SHIFT | Modifiers::ALT), Combine::Intersect);
         // Ctrl says nothing of the selection.
         assert_eq!(combine(Modifiers::COMMAND), Combine::Replace);
     }

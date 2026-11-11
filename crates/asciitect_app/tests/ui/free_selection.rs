@@ -138,22 +138,11 @@ fn the_menu_opens_right_of_the_button_inside_the_smallest_window() {
 fn escape_or_a_click_outside_closes_the_menu_and_changes_nothing() {
     let mut window = window();
     click_select(&mut window);
-    drag(&mut window, &[(1, 1), (3, 3)]);
-    assert!(window.state().editor.session.selection().is_some());
     click_select(&mut window);
-    assert_eq!(menu_rows(&window), 3);
+    assert_eq!(menu_rows(&window), 3, "with no selection, a second click opens the menu");
     press(&mut window, Key::Escape);
     assert_eq!(menu_rows(&window), 0, "Escape closes the menu");
-    assert!(
-        window.state().editor.session.selection().is_some(),
-        "and keeps the selection"
-    );
     assert_eq!(shape(&window), SelectShape::Rect);
-    press(&mut window, Key::Escape);
-    assert!(
-        window.state().editor.session.selection().is_none(),
-        "a second Escape deselects, as ever"
-    );
     click_select(&mut window);
     assert_eq!(menu_rows(&window), 3);
     let outside = cell_center(&window, 8, 4);
@@ -161,6 +150,31 @@ fn escape_or_a_click_outside_closes_the_menu_and_changes_nothing() {
     assert_eq!(menu_rows(&window), 0, "a click outside closes the menu");
     assert_eq!(shape(&window), SelectShape::Rect);
     assert_eq!(tool(&window), Tool::Select);
+}
+
+#[test]
+fn a_second_click_on_select_drops_the_selection_and_opens_no_menu() {
+    let mut window = window();
+    click_select(&mut window);
+    drag(&mut window, &[(1, 1), (3, 3)]);
+    assert!(window.state().editor.session.selection().is_some());
+    click_select(&mut window);
+    assert!(window.state().editor.session.selection().is_none());
+    assert_eq!(menu_rows(&window), 0);
+    assert_eq!(tool(&window), Tool::Select, "the tool stays");
+}
+
+#[test]
+fn a_tool_that_draws_drops_the_selection_the_fill_keeps_it() {
+    let mut window = window();
+    click_select(&mut window);
+    drag(&mut window, &[(1, 1), (3, 3)]);
+    window.state_mut().perform(Action::Fill);
+    window.run();
+    assert!(window.state().editor.session.selection().is_some());
+    window.state_mut().perform(Action::Pencil);
+    window.run();
+    assert!(window.state().editor.session.selection().is_none());
 }
 
 #[test]
@@ -320,7 +334,7 @@ fn rect_cells(x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32)> {
 }
 
 #[test]
-fn shift_adds_alt_removes_and_both_remove() {
+fn shift_adds_alt_removes_and_both_keep_what_they_share() {
     let mut window = window();
     press(&mut window, Key::M);
     drag(&mut window, &[(1, 1), (2, 2)]);
@@ -337,7 +351,11 @@ fn shift_adds_alt_removes_and_both_remove() {
     );
     let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
     drag_holding(&mut window, shift_alt, false, &[(4, 1), (5, 2)]);
-    assert_eq!(selected(&window), vec![(2, 1), (2, 2)], "both remove");
+    assert_eq!(
+        selected(&window),
+        vec![(4, 1), (5, 1), (4, 2), (5, 2)],
+        "both keep what the two share"
+    );
     drag(&mut window, &[(6, 4), (7, 4)]);
     assert_eq!(selected(&window), vec![(6, 4), (7, 4)], "none replaces");
 }
@@ -363,14 +381,18 @@ fn picture(window: &mut Window) -> image::RgbaImage {
 fn blue_at(window: &Window, picture: &image::RgbaImage, at: Pos2) -> bool {
     let ppp = window.ctx.pixels_per_point();
     let pixel = picture.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
-    let blue = asciitect_app::theme::BLUE;
-    [blue.r(), blue.g(), blue.b()]
+    // The outline is blue with light ants walking on it: either color is the outline.
+    [asciitect_app::theme::BLUE, asciitect_app::theme::TEXT]
         .iter()
-        .zip(pixel.0)
-        .all(|(want, got)| want.abs_diff(got) <= 12)
+        .any(|color| {
+            [color.r(), color.g(), color.b()]
+                .iter()
+                .zip(pixel.0)
+                .all(|(want, got)| want.abs_diff(got) <= 12)
+        })
 }
 
-/// Whether some pixel of `rect`, an area of the window, is the blue of a selection.
+/// Whether some pixel of `rect`, an area of the window, is the blue or the ants of a selection.
 fn blue_in(window: &Window, picture: &image::RgbaImage, rect: Rect) -> bool {
     let ppp = window.ctx.pixels_per_point();
     let (x0, y0) = ((rect.left() * ppp) as u32, (rect.top() * ppp) as u32);

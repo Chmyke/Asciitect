@@ -68,7 +68,7 @@ pub use session::{
     Tool, ToolSettings, TrackId, ViewId, Well,
 };
 pub use shape::{
-    ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, line_cells,
+    ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, flood_cells_within, line_cells,
     matching_cells, rect_cells, square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 pub use text_art::{TextArt, read_text_art};
