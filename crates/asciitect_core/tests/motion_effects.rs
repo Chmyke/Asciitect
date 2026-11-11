@@ -319,6 +319,17 @@ fn of_two_cells_landing_on_one_the_lower_then_righter_origin_wins() {
                 collisions += 1;
             }
         }
+        // Every in-bounds cell no origin reached is empty.
+        for y in 0..n as i32 {
+            for x in 0..n as i32 {
+                if !landed.contains_key(&(x, y)) {
+                    assert!(
+                        out.get(x, y).unwrap().is_empty(),
+                        "seed {seed} cell {x},{y}"
+                    );
+                }
+            }
+        }
         if collisions > 0 && seed > 50 {
             break;
         }
@@ -453,3 +464,202 @@ const GOLDEN_JITTER: [&str; 6] = [
 const GOLDEN_SCATTER: [&str; 6] = [
     "B.uzp...", "bl.dr.Cg", ".H.E.LTw", "I.DJn...", "..GM.F..", "..y....K",
 ];
+
+/// Expected scatter offset on the chosen axis for the draw `f`, recomputed from the rule.
+fn directed(f: i64, sign: i64, distance: i64, amount: i64) -> i32 {
+    let m = 1 + f.abs() * 999 / 1000;
+    (sign as i32) * scaled(m * distance * amount, 100_000)
+}
+
+#[test]
+fn scatter_directions_use_one_stretched_fraction_on_their_own_axis() {
+    let (distance, amount) = (64_i64, 100_i64);
+    // 1 Up, 2 Down, 3 Left, 4 Right.
+    for dir in 1..=4 {
+        let sign: i64 = if dir == 1 || dir == 3 { -1 } else { 1 };
+        let vertical = dir <= 2;
+        let pick = |seed: u32, origin: (i32, i32)| {
+            let fx = i64::from(draw(seed, origin.0, origin.1, 0, 0));
+            let fy = i64::from(draw(seed, origin.0, origin.1, 0, 1));
+            if vertical { (fy, fx) } else { (fx, fy) }
+        };
+        // A seed and a cell where a swap of the two draws would give another offset (a flipped
+        // sign does since the offset is not 0). NOTE: for f != 0 the stretch m = 1 + |f| * 999 / 1000
+        // is exactly |f| in integer arithmetic, so "m != |f|" cannot be told apart in the output.
+        let (seed, origin) = (0..1000_u32)
+            .flat_map(|seed| (60..80).map(move |x| (seed, (x, 70))))
+            .find(|&(seed, origin)| {
+                let (f, other) = pick(seed, origin);
+                let good = directed(f, sign, distance, amount);
+                good != directed(other, sign, distance, amount) && good != 0
+            })
+            .expect("a discriminating seed");
+        let g = single(141, 141, origin);
+        let (f, _) = pick(seed, origin);
+        let good = directed(f, sign, distance, amount);
+        let out = scatter(100, 64, dir, seed as i32, &g);
+        let expected = if vertical {
+            (origin.0, origin.1 + good)
+        } else {
+            (origin.0 + good, origin.1)
+        };
+        assert_eq!(lone(&out), expected, "direction {dir} seed {seed}");
+    }
+}
+
+fn jitter_seeded(unit: i32, amount: i32, hold: i32, seed: i32, frame: usize, g: &Grid) -> Grid {
+    let s = settings(
+        Effect::Jitter,
+        &[
+            (at::jitter::UNIT, unit),
+            (at::jitter::AMOUNT, amount),
+            (at::jitter::HOLD, hold),
+            (at::jitter::SEED, seed),
+        ],
+    );
+    moved(Effect::Jitter, &s, frame, 0, g)
+}
+
+/// The cells of `g` as a sorted list of positions.
+fn positions(g: &Grid) -> Vec<(i32, i32)> {
+    let mut v: Vec<_> = (0..g.rows() as i32)
+        .flat_map(|y| (0..g.cols() as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| !g.get(x, y).unwrap().is_empty())
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// `(dx, dy)` of a jitter drawn at (`px`, `py`), recomputed from the rule.
+fn drawn(seed: u32, px: i32, py: i32, step: u32, amount: i64, vertical: bool) -> (i32, i32) {
+    let dx = scaled(i64::from(draw(seed, px, py, step, 0)) * amount, 1000);
+    let dy = if vertical {
+        scaled(i64::from(draw(seed, px, py, step, 1)) * amount, 1000)
+    } else {
+        0
+    };
+    (dx, dy)
+}
+
+#[test]
+fn a_jitter_draws_at_the_position_of_its_unit() {
+    let (amount, hold, frame) = (8_i64, 3, 7);
+    let step = 2; // 7 / 3
+    let a = (10, 25);
+    let b = (30, 25);
+    let c = (20, 29);
+    let mut g = Grid::new(60, 60);
+    for p in [a, b, c] {
+        g.set(p.0, p.1, letter('x'));
+    }
+    let at = |p: (i32, i32), d: (i32, i32)| (p.0 + d.0, p.1 + d.1);
+    // A seed where the draws of (0,0), (0,25) and (0,29) differ and give a real shift.
+    let seed = (0..1000_u32)
+        .find(|&s| {
+            let l = drawn(s, 0, 0, step, amount, true);
+            let r5 = drawn(s, 0, 25, step, amount, false);
+            let r9 = drawn(s, 0, 29, step, amount, false);
+            l != (0, 0) && l.0 != l.1 && r5.0 != 0 && r5.0 != r9.0
+        })
+        .unwrap();
+    let s = seed as i32;
+
+    // Layer: every cell moves by the draw at (0, 0).
+    let l = drawn(seed, 0, 0, step, amount, true);
+    let out = jitter_seeded(0, 8, hold, s, frame, &g);
+    let mut want: Vec<_> = [a, b, c].iter().map(|&p| at(p, l)).collect();
+    want.sort_unstable();
+    assert_eq!(positions(&out), want, "layer");
+
+    // Rows: a row moves together by the draw at (0, y), never vertically.
+    let r5 = drawn(seed, 0, 25, step, amount, false);
+    let r9 = drawn(seed, 0, 29, step, amount, false);
+    let out = jitter_seeded(1, 8, hold, s, frame, &g);
+    let mut want = vec![at(a, r5), at(b, r5), at(c, r9)];
+    want.sort_unstable();
+    assert_eq!(positions(&out), want, "rows");
+
+    // Cells: each by its own (x, y).
+    let out = jitter_seeded(2, 8, hold, s, frame, &g);
+    let mut want: Vec<_> = [a, b, c]
+        .iter()
+        .map(|&p| at(p, drawn(seed, p.0, p.1, step, amount, true)))
+        .collect();
+    want.sort_unstable();
+    assert_eq!(positions(&out), want, "cells");
+}
+
+#[test]
+fn a_jitter_rounds_once_on_the_whole_product() {
+    let origin = (20, 20);
+    let g = single(41, 41, origin);
+    // A seed where rounding the draw first, then multiplying, would give another dx.
+    let seed = (0..1000_u32)
+        .find(|&s| {
+            let f = i64::from(draw(s, 0, 0, 0, 0));
+            scaled(f * 8, 1000) != scaled(f, 1000) * 8 && f.abs() > 150 && f.abs() < 850
+        })
+        .expect("a seed where the roundings differ");
+    let f0 = i64::from(draw(seed, 0, 0, 0, 0));
+    let f1 = i64::from(draw(seed, 0, 0, 0, 1));
+    let got = shift(origin, &jitter_seeded(0, 8, 1, seed as i32, 0, &g));
+    assert_eq!(got, (scaled(f0 * 8, 1000), scaled(f1 * 8, 1000)));
+    assert_ne!(got.0, scaled(f0, 1000) * 8);
+}
+
+#[test]
+fn empty_cells_never_move_nor_overwrite() {
+    let n = 8;
+    let mut g = Grid::new(n, n);
+    for y in 0..n as i32 {
+        for x in 0..n as i32 {
+            if (x + y) % 2 == 0 {
+                g.set(x, y, letter(char::from(b'a' + ((y * 8 + x) % 26) as u8)));
+            }
+        }
+    }
+    // Distance 3, Amount 100: reach is 3 cells.
+    let dest = |seed: u32, x: i32, y: i32| {
+        (
+            x + scaled(i64::from(draw(seed, x, y, 0, 0)) * 300, 100_000),
+            y + scaled(i64::from(draw(seed, x, y, 0, 1)) * 300, 100_000),
+        )
+    };
+    let all: Vec<(i32, i32)> = (0..n as i32)
+        .flat_map(|y| (0..n as i32).map(move |x| (x, y)))
+        .collect();
+    let mut proved_no_clear = false;
+    for seed in 0..1000_u32 {
+        // The model: only filled origins write, in scan order.
+        let mut model = Grid::new(n, n);
+        let mut filled = Vec::new();
+        for &(x, y) in &all {
+            let c = g.get(x, y).unwrap();
+            if !c.is_empty() {
+                let d = dest(seed, x, y);
+                filled.push((d, (x, y)));
+                model.set(d.0, d.1, c);
+            }
+        }
+        assert_eq!(scatter(100, 3, 0, seed as i32, &g), model, "seed {seed}");
+        // An empty origin, later in scan order than a filled one, aimed at its landing.
+        proved_no_clear |= filled.iter().any(|&(d, (fx, fy))| {
+            all.iter().any(|&(x, y)| {
+                g.get(x, y).unwrap().is_empty() && (y, x) > (fy, fx) && dest(seed, x, y) == d
+            })
+        });
+    }
+    assert!(
+        proved_no_clear,
+        "no seed aimed an empty origin at a filled landing"
+    );
+}
+
+#[test]
+fn a_wave_phase_floors_a_negative_path() {
+    // Row 0, travel 10, Wavelength 4: phase = floor(-2560 / 400) = -7, i.e. 249 (a truncating
+    // division would give -6, i.e. 250). Offset = round(16 * sine(249) / 1024) = round(-2.73)
+    // = -3 (truncation would give -2).
+    let g = single(41, 1, (20, 0));
+    assert_eq!(lone(&wave(16, 4, false, 10, &g)), (17, 0));
+}

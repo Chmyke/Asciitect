@@ -115,7 +115,8 @@ impl LiveEffect {
 
     /// The path a wave has run before `frame`: the sum of Speed over the frames `0..frame`, 0 for
     /// any effect but Wave. Summing the speeds (not multiplying) keeps an animated Speed from
-    /// making the wave jump.
+    /// making the wave jump. It costs time proportional to `frame`: a caller that reads many
+    /// frames should keep the running sums instead of calling this for each frame.
     pub fn travel(&self, frame: usize) -> i64 {
         if self.effect != Effect::Wave {
             return 0;
