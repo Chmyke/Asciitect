@@ -8,7 +8,7 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.21",
+        version: "0.1.22",
         date: "2026-11-08",
         items: &[
             ReleaseItem {
@@ -25,6 +25,17 @@ pub(crate) const RELEASES: &[Release] = &[
                 tag: Some(ReleaseTag::New),
                 en: "The shortcuts window is now one big sheet that shows everything at once, with a search field and a Customize button.",
                 fr: "La fenêtre des raccourcis devient une grande feuille qui montre tout d'un coup, avec une recherche et un bouton Personnaliser.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.21",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Hide or lock a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.",
+                fr: "Masquez ou verrouillez un calque pendant que l'animation tourne : elle continue sans broncher, de quoi regarder sous les nénuphars sans relancer la lecture.",
             },
         ],
     },
