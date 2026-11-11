@@ -13,7 +13,42 @@ pub enum EffectText {
     Levels,
     ReplaceColor,
     ReplaceGlyph,
+    // The motion effects, and the two groups of the list that offers the effects.
+    Wave,
+    Jitter,
+    Scatter,
+    Trails,
+    /// The group of the effects that change the colours and the glyphs.
+    GroupColour,
+    /// The group of the effects that move the cells.
+    GroupMotion,
     // Their settings.
+    Direction,
+    Rows,
+    Columns,
+    Amplitude,
+    Wavelength,
+    Speed,
+    /// What the jitter moves: its setting, then its options (the layer, the cells; the rows
+    /// are `Rows`).
+    Moves,
+    WholeLayer,
+    Cells,
+    Amount,
+    /// How many frames a jitter keeps one draw.
+    Hold,
+    Distance,
+    // The directions of a scatter.
+    All,
+    Up,
+    Down,
+    Left,
+    Right,
+    // The trails: how long, and how they fade (solid, or thinning out).
+    Length,
+    Fade,
+    Solid,
+    ThinOut,
     Saturation,
     Lightness,
     /// The level that becomes black.

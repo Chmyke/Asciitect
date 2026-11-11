@@ -17,6 +17,9 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     // Words spelled the same in French.
     ("dialogs.rs", "D::Pause"),
     ("dialogs.rs", "D::Timeline"),
+    ("effects.rs", "E::Amplitude"),
+    ("effects.rs", "E::Direction"),
+    ("effects.rs", "E::Distance"),
     ("effects.rs", "E::Saturation"),
     ("errors.rs", "MirrorAxis::Horizontal"),
     ("errors.rs", "MirrorAxis::Vertical"),

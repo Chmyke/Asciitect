@@ -265,7 +265,8 @@ impl FilterPanel {
             .open_bool(&mut self.list_open)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                for decl in registry() {
+                // The motion effects are not filters: they have no per-cell action to write.
+                for decl in registry().iter().filter(|decl| !decl.effect.moves()) {
                     if ui.button(decl.name.to_string()).clicked() {
                         chosen = Some(decl.effect);
                     }

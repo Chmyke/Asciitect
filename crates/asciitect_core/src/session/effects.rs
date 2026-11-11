@@ -10,7 +10,7 @@
 //! nothing inside has an effect on, which would come before it.
 
 use super::Session;
-use crate::effects::{Effect, Param, ParamValue, Settings, prepare};
+use crate::effects::{Effect, ParamValue, Settings, prepare};
 use crate::history::Spot;
 use crate::{
     Ease, Grid, Key, LiveEffect, MAX_EFFECTS, Motion, Op, Property, Refused, Run, TimelineEdit,
@@ -181,10 +181,12 @@ impl Session {
         ease: Ease,
     ) -> Result<(), Refused> {
         self.edit_param(layer, frame, index, param, |live| {
-            let number = matches!(
-                live.effect.decl().params.get(param),
-                Some(Param::Number { .. })
-            );
+            let number = live
+                .effect
+                .decl()
+                .params
+                .get(param)
+                .is_some_and(|param| !param.is_held());
             if let (true, Some(track)) = (number, live.params.get_mut(param)) {
                 track.set_ease(frame, ease);
             }

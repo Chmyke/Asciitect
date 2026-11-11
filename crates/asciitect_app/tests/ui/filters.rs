@@ -184,7 +184,7 @@ fn the_filters_button_lists_the_four_filters_and_one_opens_its_panel() {
         .get_by_role_and_label(Role::Button, &EffectText::Filters.show())
         .click();
     window.run();
-    for decl in registry() {
+    for decl in registry().iter().filter(|decl| !decl.effect.moves()) {
         assert!(
             window
                 .query_by_role_and_label(Role::Button, &decl.name.to_string())
@@ -207,6 +207,21 @@ fn the_filters_button_lists_the_four_filters_and_one_opens_its_panel() {
 
 /// In the smallest window as in the usual one, the button ends the row of the tabs of the right
 /// column, as tall as they are: the row keeps its height, so nothing under it moves.
+#[test]
+fn filters_do_not_list_the_motion_effects() {
+    let mut window = window();
+    window
+        .get_by_role_and_label(Role::Button, &EffectText::Filters.show())
+        .click();
+    window.run();
+    for decl in registry() {
+        let listed = window
+            .query_by_role_and_label(Role::Button, &decl.name.to_string())
+            .is_some();
+        assert_eq!(listed, !decl.effect.moves(), "{}", decl.name);
+    }
+}
+
 #[test]
 fn the_filters_button_ends_the_header_of_the_layer_section() {
     for size in [
@@ -238,7 +253,7 @@ fn the_filters_button_ends_the_header_of_the_layer_section() {
 
 #[test]
 fn every_filter_has_one_field_per_declared_setting() {
-    for decl in registry() {
+    for decl in registry().iter().filter(|decl| !decl.effect.moves()) {
         let mut window = window();
         open_filter(&mut window, &decl.name.to_string());
         assert_eq!(window.state().editor.session.filter(), Some(decl.effect));
@@ -427,7 +442,7 @@ fn the_whole_panel_fits_the_smallest_window_over_the_right_column() {
         asciitect_app::layout::MIN_WINDOW[0],
         asciitect_app::layout::MIN_WINDOW[1],
     );
-    for decl in registry() {
+    for decl in registry().iter().filter(|decl| !decl.effect.moves()) {
         let mut app = App::new();
         app.editor = Editor::blank(16, 8).unwrap();
         let mut window = window_sized(app, size);

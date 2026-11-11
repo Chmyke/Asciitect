@@ -65,7 +65,19 @@ fn six() -> Palette {
 fn every_filter_declares_valid_settings_under_a_unique_id() {
     let decls = registry();
     let ids: Vec<&str> = decls.iter().map(|decl| decl.id).collect();
-    assert_eq!(ids, ["hue", "levels", "replace-color", "replace-glyph"]);
+    assert_eq!(
+        ids,
+        [
+            "hue",
+            "levels",
+            "replace-color",
+            "replace-glyph",
+            "wave",
+            "jitter",
+            "scatter",
+            "trails"
+        ]
+    );
     for (decl, effect) in decls.iter().zip(Effect::ALL) {
         assert_eq!(decl.effect, effect);
         assert_eq!(effect.decl().id, decl.id);

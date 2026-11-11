@@ -41,11 +41,23 @@ fn value_of(param: &Param, track: &Track<ParamValue>, frame: usize) -> ParamValu
         // Number: the curve of the keys (Track::value_at on the numbers), then on the step from
         // min, then within the bounds. Anything else: the value of the last key at or before
         // `frame`, the first key before it, the constant without keys.
-        Param::Number { min, max, step, .. } => {
-            let [blended, _] = track.blend(frame as f64, |value| match value {
+        Param::Number {
+            min,
+            max,
+            step,
+            held,
+            ..
+        } => {
+            let number = |value| match value {
                 ParamValue::Number(n) => [f64::from(n), 0.0],
                 _ => [f64::from(min), 0.0],
-            });
+            };
+            let [blended, _] = if held {
+                // A held number takes the last key's value, with no blend.
+                number(track.held(frame))
+            } else {
+                track.blend(frame as f64, number)
+            };
             let step = step.max(1);
             let v = min as f64 + ((blended - min as f64) / step as f64).round() * step as f64;
             ParamValue::Number((v as i32).clamp(min, max))
@@ -272,6 +284,7 @@ mod tests {
             step: 5,
             default: 0,
             unit: Unit::Plain,
+            held: false,
         };
         let track = Track {
             value: ParamValue::Number(0),
@@ -292,6 +305,21 @@ mod tests {
         assert!(hue.set(0, Some(3), ParamValue::Number(999)));
         assert_eq!(hue.value_at(0, 3), ParamValue::Number(180));
         assert_eq!(hue.params[0].keys[0].value, ParamValue::Number(180));
+    }
+
+    #[test]
+    fn a_held_number_keeps_its_last_key() {
+        let mut jitter = LiveEffect::new(Effect::Jitter);
+        let seed = crate::effects::at::jitter::SEED;
+        assert!(jitter.put_key(seed, number_key(0, 0, Ease::LINEAR)));
+        assert!(jitter.put_key(seed, number_key(10, 10, Ease::LINEAR)));
+        assert_eq!(jitter.value_at(seed, 5), ParamValue::Number(0));
+        assert_eq!(jitter.value_at(seed, 10), ParamValue::Number(10));
+        // A number that is not held still follows its curve.
+        let amount = crate::effects::at::jitter::AMOUNT;
+        assert!(jitter.put_key(amount, number_key(0, 0, Ease::LINEAR)));
+        assert!(jitter.put_key(amount, number_key(4, 4, Ease::LINEAR)));
+        assert_eq!(jitter.value_at(amount, 2), ParamValue::Number(2));
     }
 
     #[test]

@@ -66,6 +66,9 @@ pub enum Param {
         step: i32,
         default: i32,
         unit: Unit,
+        /// Whether the value between two keys is the last key's (a count of frames, a seed),
+        /// not a blend of the two: it has no curve.
+        held: bool,
     },
     /// A colour of the palette; the first one until chosen.
     Color { key: Label },
@@ -92,6 +95,12 @@ impl Param {
             | Self::Choice { key, .. }
             | Self::Toggle { key, .. } => key,
         }
+    }
+
+    /// Whether the value between two keys is the last key's: every setting but a number, and a
+    /// number declared `held`. Such a key has no curve.
+    pub fn is_held(&self) -> bool {
+        !matches!(self, Self::Number { held: false, .. })
     }
 
     /// The value of the setting until the person changes it.
@@ -196,16 +205,37 @@ pub enum Effect {
     ReplaceColor,
     /// Replaces one glyph with another.
     ReplaceGlyph,
+    /// Moves the rows or the columns along a wave.
+    Wave,
+    /// Shakes the layer, the rows or the cells.
+    Jitter,
+    /// Scatters the cells.
+    Scatter,
+    /// Leaves the cells of the frames before behind.
+    Trails,
 }
 
 impl Effect {
     /// Every effect, in the order of the registry.
-    pub const ALL: [Effect; 4] = [
+    pub const ALL: [Effect; 8] = [
         Effect::Hue,
         Effect::Levels,
         Effect::ReplaceColor,
         Effect::ReplaceGlyph,
+        Effect::Wave,
+        Effect::Jitter,
+        Effect::Scatter,
+        Effect::Trails,
     ];
+
+    /// Whether the effect moves cells (so it is not a filter: it has no per-cell action, and
+    /// only the live effects of a layer carry it).
+    pub fn moves(self) -> bool {
+        matches!(
+            self,
+            Effect::Wave | Effect::Jitter | Effect::Scatter | Effect::Trails
+        )
+    }
 
     /// The declaration of the effect.
     pub fn decl(self) -> &'static EffectDecl {
@@ -297,6 +327,7 @@ static HUE: [Param; 4] = [
         step: 1,
         default: 0,
         unit: Unit::Degrees,
+        held: false,
     },
     Param::Number {
         key: Label::Effect(EffectText::Saturation),
@@ -305,6 +336,7 @@ static HUE: [Param; 4] = [
         step: 1,
         default: 0,
         unit: Unit::Percent,
+        held: false,
     },
     Param::Number {
         key: Label::Effect(EffectText::Lightness),
@@ -313,6 +345,7 @@ static HUE: [Param; 4] = [
         step: 1,
         default: 0,
         unit: Unit::Percent,
+        held: false,
     },
     Param::Choice {
         key: Label::Tool(ToolText::Writes),
@@ -329,6 +362,7 @@ static LEVELS: [Param; 4] = [
         step: 1,
         default: 0,
         unit: Unit::Plain,
+        held: false,
     },
     Param::Number {
         key: Label::Effect(EffectText::White),
@@ -337,6 +371,7 @@ static LEVELS: [Param; 4] = [
         step: 1,
         default: 255,
         unit: Unit::Plain,
+        held: false,
     },
     Param::Number {
         key: Label::Workshop(WorkshopText::Gamma),
@@ -345,6 +380,7 @@ static LEVELS: [Param; 4] = [
         step: 1,
         default: 100,
         unit: Unit::Hundredths,
+        held: false,
     },
     Param::Choice {
         key: Label::Tool(ToolText::Writes),
@@ -376,8 +412,180 @@ static REPLACE_GLYPH: [Param; 2] = [
     },
 ];
 
+/// The places of the settings of the motion effects, in the order they are declared.
+pub mod at {
+    pub mod wave {
+        pub const DIRECTION: usize = 0;
+        pub const AMPLITUDE: usize = 1;
+        pub const WAVELENGTH: usize = 2;
+        pub const SPEED: usize = 3;
+    }
+    pub mod jitter {
+        pub const UNIT: usize = 0;
+        pub const AMOUNT: usize = 1;
+        pub const HOLD: usize = 2;
+        pub const SEED: usize = 3;
+    }
+    pub mod scatter {
+        pub const AMOUNT: usize = 0;
+        pub const DISTANCE: usize = 1;
+        pub const DIRECTION: usize = 2;
+        pub const SEED: usize = 3;
+    }
+    pub mod trails {
+        pub const LENGTH: usize = 0;
+        pub const FADE: usize = 1;
+    }
+}
+
+const ROWS_OR_COLUMNS: &[Label] = &[
+    Label::Effect(EffectText::Rows),
+    Label::Effect(EffectText::Columns),
+];
+
+static WAVE: [Param; 4] = [
+    Param::Choice {
+        key: Label::Effect(EffectText::Direction),
+        options: ROWS_OR_COLUMNS,
+        default: 0,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Amplitude),
+        min: 0,
+        max: 16,
+        step: 1,
+        default: 2,
+        unit: Unit::Plain,
+        held: false,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Wavelength),
+        min: 2,
+        max: 200,
+        step: 1,
+        default: 12,
+        unit: Unit::Plain,
+        held: false,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Speed),
+        min: -400,
+        max: 400,
+        step: 1,
+        default: 50,
+        unit: Unit::Hundredths,
+        held: false,
+    },
+];
+
+const JITTER_UNITS: &[Label] = &[
+    Label::Effect(EffectText::WholeLayer),
+    Label::Effect(EffectText::Rows),
+    Label::Effect(EffectText::Cells),
+];
+
+static JITTER: [Param; 4] = [
+    Param::Choice {
+        key: Label::Effect(EffectText::Moves),
+        options: JITTER_UNITS,
+        default: 0,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Amount),
+        min: 0,
+        max: 8,
+        step: 1,
+        default: 1,
+        unit: Unit::Plain,
+        held: false,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Hold),
+        min: 1,
+        max: 20,
+        step: 1,
+        default: 2,
+        unit: Unit::Plain,
+        held: true,
+    },
+    Param::Number {
+        key: Label::Workshop(WorkshopText::Seed),
+        min: 0,
+        max: 999,
+        step: 1,
+        default: 0,
+        unit: Unit::Plain,
+        held: true,
+    },
+];
+
+const SCATTER_DIRECTIONS: &[Label] = &[
+    Label::Effect(EffectText::All),
+    Label::Effect(EffectText::Up),
+    Label::Effect(EffectText::Down),
+    Label::Effect(EffectText::Left),
+    Label::Effect(EffectText::Right),
+];
+
+static SCATTER: [Param; 4] = [
+    Param::Number {
+        key: Label::Effect(EffectText::Amount),
+        min: 0,
+        max: 100,
+        step: 1,
+        default: 50,
+        unit: Unit::Percent,
+        held: false,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Distance),
+        min: 1,
+        max: 64,
+        step: 1,
+        default: 12,
+        unit: Unit::Plain,
+        held: false,
+    },
+    Param::Choice {
+        key: Label::Effect(EffectText::Direction),
+        options: SCATTER_DIRECTIONS,
+        default: 0,
+    },
+    Param::Number {
+        key: Label::Workshop(WorkshopText::Seed),
+        min: 0,
+        max: 999,
+        step: 1,
+        default: 0,
+        unit: Unit::Plain,
+        held: true,
+    },
+];
+
+const FADES: &[Label] = &[
+    Label::Effect(EffectText::Solid),
+    Label::Effect(EffectText::ThinOut),
+];
+
+static TRAILS: [Param; 2] = [
+    Param::Number {
+        key: Label::Effect(EffectText::Length),
+        min: 1,
+        max: 8,
+        step: 1,
+        default: 3,
+        unit: Unit::Plain,
+        held: true,
+    },
+    Param::Choice {
+        key: Label::Effect(EffectText::Fade),
+        options: FADES,
+        default: 1,
+    },
+];
+
 /// The effects, in the order of `Effect::ALL`.
-static REGISTRY: [EffectDecl; 4] = [
+static REGISTRY: [EffectDecl; 8] = [
     EffectDecl {
         id: "hue",
         effect: Effect::Hue,
@@ -401,6 +609,30 @@ static REGISTRY: [EffectDecl; 4] = [
         effect: Effect::ReplaceGlyph,
         name: Label::Effect(EffectText::ReplaceGlyph),
         params: &REPLACE_GLYPH,
+    },
+    EffectDecl {
+        id: "wave",
+        effect: Effect::Wave,
+        name: Label::Effect(EffectText::Wave),
+        params: &WAVE,
+    },
+    EffectDecl {
+        id: "jitter",
+        effect: Effect::Jitter,
+        name: Label::Effect(EffectText::Jitter),
+        params: &JITTER,
+    },
+    EffectDecl {
+        id: "scatter",
+        effect: Effect::Scatter,
+        name: Label::Effect(EffectText::Scatter),
+        params: &SCATTER,
+    },
+    EffectDecl {
+        id: "trails",
+        effect: Effect::Trails,
+        name: Label::Effect(EffectText::Trails),
+        params: &TRAILS,
     },
 ];
 
@@ -459,7 +691,8 @@ fn prepare_with(
         bg: false,
         glyph: None,
     };
-    if !effect.decl().validate(settings) {
+    // A motion effect moves cells: it never goes through the chain of per-cell effects.
+    if effect.moves() || !effect.decl().validate(settings) {
         return prepared;
     }
     let number = |index| match settings.get(index) {
@@ -527,6 +760,8 @@ fn prepare_with(
                 prepared.glyph = Some((from, to));
             }
         }
+        // Unreachable: a motion effect returned above, it has no per-cell action.
+        Effect::Wave | Effect::Jitter | Effect::Scatter | Effect::Trails => {}
     }
     prepared
 }
@@ -722,5 +957,128 @@ fn nearest_keeping(nearest: &Nearest, own: ColorId, made: Rgb) -> ColorId {
     match (nearest.lab(own), nearest.lab(found)) {
         (Some(mine), Some(theirs)) if distance(lab, mine) <= distance(lab, theirs) => own,
         _ => found,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_registry_holds_the_four_motion_effects() {
+        let ids: Vec<_> = registry().iter().map(|d| d.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "hue",
+                "levels",
+                "replace-color",
+                "replace-glyph",
+                "wave",
+                "jitter",
+                "scatter",
+                "trails"
+            ]
+        );
+        assert!(Effect::ALL.iter().all(|e| e.decl().effect == *e));
+        assert_eq!(Effect::ALL.iter().filter(|e| e.moves()).count(), 4);
+        assert!(!Effect::ReplaceGlyph.moves() && Effect::Wave.moves() && Effect::Trails.moves());
+    }
+
+    fn number(effect: Effect, index: usize) -> (i32, i32, i32, i32, Unit, bool) {
+        match &effect.decl().params[index] {
+            Param::Number {
+                min,
+                max,
+                step,
+                default,
+                unit,
+                ..
+            } => (
+                *min,
+                *max,
+                *step,
+                *default,
+                *unit,
+                effect.decl().params[index].is_held(),
+            ),
+            other => panic!("not a number: {other:?}"),
+        }
+    }
+
+    fn choice(effect: Effect, index: usize) -> (usize, u8) {
+        match &effect.decl().params[index] {
+            Param::Choice {
+                options, default, ..
+            } => (options.len(), *default),
+            other => panic!("not a choice: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_motion_defaults_are_the_ones_of_the_spec() {
+        use Unit::{Hundredths, Percent, Plain};
+        assert_eq!(Effect::Wave.decl().params.len(), 4);
+        assert_eq!(choice(Effect::Wave, at::wave::DIRECTION), (2, 0));
+        assert_eq!(
+            number(Effect::Wave, at::wave::AMPLITUDE),
+            (0, 16, 1, 2, Plain, false)
+        );
+        assert_eq!(
+            number(Effect::Wave, at::wave::WAVELENGTH),
+            (2, 200, 1, 12, Plain, false)
+        );
+        assert_eq!(
+            number(Effect::Wave, at::wave::SPEED),
+            (-400, 400, 1, 50, Hundredths, false)
+        );
+        assert_eq!(Effect::Jitter.decl().params.len(), 4);
+        assert_eq!(choice(Effect::Jitter, at::jitter::UNIT), (3, 0));
+        assert_eq!(
+            number(Effect::Jitter, at::jitter::AMOUNT),
+            (0, 8, 1, 1, Plain, false)
+        );
+        assert_eq!(
+            number(Effect::Jitter, at::jitter::HOLD),
+            (1, 20, 1, 2, Plain, true)
+        );
+        assert_eq!(
+            number(Effect::Jitter, at::jitter::SEED),
+            (0, 999, 1, 0, Plain, true)
+        );
+        assert_eq!(Effect::Scatter.decl().params.len(), 4);
+        assert_eq!(
+            number(Effect::Scatter, at::scatter::AMOUNT),
+            (0, 100, 1, 50, Percent, false)
+        );
+        assert_eq!(
+            number(Effect::Scatter, at::scatter::DISTANCE),
+            (1, 64, 1, 12, Plain, false)
+        );
+        assert_eq!(choice(Effect::Scatter, at::scatter::DIRECTION), (5, 0));
+        assert_eq!(
+            number(Effect::Scatter, at::scatter::SEED),
+            (0, 999, 1, 0, Plain, true)
+        );
+        assert_eq!(Effect::Trails.decl().params.len(), 2);
+        assert_eq!(
+            number(Effect::Trails, at::trails::LENGTH),
+            (1, 8, 1, 3, Plain, true)
+        );
+        assert_eq!(choice(Effect::Trails, at::trails::FADE), (2, 1));
+        // The numbers of the colour effects stay continuous.
+        assert!(!Effect::Hue.decl().params[0].is_held());
+        // Anything but a number is held.
+        assert!(Effect::Wave.decl().params[0].is_held());
+    }
+
+    #[test]
+    fn a_motion_effect_does_nothing_to_a_cell() {
+        let palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+        let font = Font::new(1, 1).unwrap();
+        for effect in Effect::ALL.into_iter().filter(|e| e.moves()) {
+            let settings = effect.decl().defaults();
+            assert!(prepare(effect, &settings, &palette, &font).is_identity());
+        }
     }
 }
