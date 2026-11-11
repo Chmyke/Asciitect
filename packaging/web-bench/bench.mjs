@@ -662,7 +662,8 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 // The bench cannot read the selection itself (nothing in the program exists for it): it reads the blue
-// of its outline, drawn along the cell edges in the theme's blue, from the pixels of a capture.
+// of its outline, drawn along the cell edges in the theme's blue with light ants walking on it, from
+// the pixels of a capture.
 const BLUE_PIXELS = (data) => `(async () => {
   const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -670,7 +671,10 @@ const BLUE_PIXELS = (data) => `(async () => {
   context.drawImage(bitmap, 0, 0);
   const { data: px } = context.getImageData(0, 0, bitmap.width, bitmap.height);
   let n = 0;
-  for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - 88) < 30 && Math.abs(px[i + 1] - 166) < 30 && px[i + 2] > 225) n++;
+  // The blue of the outline, and the light ants that walk on it (the theme's text colour).
+  const blue = (i) => Math.abs(px[i] - 88) < 30 && Math.abs(px[i + 1] - 166) < 30 && px[i + 2] > 225;
+  const ant = (i) => Math.abs(px[i] - 230) < 12 && Math.abs(px[i + 1] - 237) < 12 && Math.abs(px[i + 2] - 243) < 12;
+  for (let i = 0; i < px.length; i += 4) if (blue(i) || ant(i)) n++;
   return n;
 })()`;
 /** How many pixels of the capture of `clip` are the blue of the selection outline. */
