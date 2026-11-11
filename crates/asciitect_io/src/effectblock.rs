@@ -4,9 +4,9 @@
 //! INVARIANTS: An empty stack writes no line at all, so a file without effects is the same bytes
 //! as before. Each `effect` line is followed by its `param` lines, by the place of the setting in
 //! the declaration, a `value` line (only when it is not the default) before the `key` lines, keys
-//! on strictly increasing images; a curve is one of the five presets, always `hold` for a setting
-//! that is not a number. Reading brings a value within its setting (`Param::fit`) and reads any
-//! curve of such a setting as `hold`; a key past the last image is refused by the reader of the
+//! on strictly increasing images; a curve is one of the five presets, always `hold` for a held
+//! setting (`Param::is_held`: anything but a number that blends). Reading brings a value within
+//! its setting (`Param::fit`) and reads any curve of such a setting as `hold`; a key past the last image is refused by the reader of the
 //! timeline, as the keys of the motion are.
 
 use std::fmt::Write as _;
@@ -27,11 +27,15 @@ pub(crate) fn write_effects(out: &mut String, effects: &[LiveEffect]) {
             if track.value != param.default_value() {
                 let _ = writeln!(out, "param {index} value {}", token(track.value));
             }
-            let number = matches!(param, Param::Number { .. });
             for key in &track.keys {
                 // WHY: no custom curve can be made; a stray one is kept as the nearest preset,
-                // and anything but a number holds, as the reader reads it.
-                let ease = if number { key.ease } else { Ease::Hold };
+                // and a held setting (anything but a number that blends) holds, as the reader
+                // reads it.
+                let ease = if param.is_held() {
+                    Ease::Hold
+                } else {
+                    key.ease
+                };
                 let curve = CURVES[Ease::PRESETS
                     .iter()
                     .position(|&preset| preset == ease)
@@ -158,11 +162,7 @@ impl EffectsRead {
                     return Err(lines.error(ErrorText::FileEffectOrder));
                 }
                 let value = parse(param, value).ok_or_else(bad)?;
-                let ease = if matches!(param, Param::Number { .. }) {
-                    ease
-                } else {
-                    Ease::Hold
-                };
+                let ease = if param.is_held() { Ease::Hold } else { ease };
                 live.params[index].keys.push(Key { frame, value, ease });
                 self.furthest.push((frame, lines.position()));
                 Some(frame)
@@ -250,6 +250,47 @@ mod tests {
         let mut empty = String::new();
         write_effects(&mut empty, &[]);
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn a_held_number_is_written_and_read_as_hold() {
+        let mut jitter = LiveEffect::new(Effect::Jitter);
+        let seed = asciitect_core::effects::at::jitter::SEED;
+        for (frame, n) in [(0, 3), (5, 9)] {
+            let key = Key {
+                frame,
+                value: ParamValue::Number(n),
+                ease: Ease::LINEAR,
+            };
+            assert!(jitter.put_key(seed, key));
+        }
+        let stack = vec![jitter];
+        let mut text = String::new();
+        write_effects(&mut text, &stack);
+        assert!(
+            text.contains(
+                "param 3 key 0 3 hold
+param 3 key 5 9 hold
+"
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap(), stack);
+        // A hand-written curve on it reads as hold.
+        let by_hand = "effect jitter on
+param 3 key 0 3 linear
+";
+        let read_back = read(by_hand).unwrap();
+        assert_eq!(read_back[0].params[seed].keys[0].ease, Ease::Hold);
+        assert!(read_back[0].fits(1));
+        // A number that blends keeps its curve.
+        let by_hand = "effect jitter on
+param 1 key 0 3 linear
+";
+        assert_eq!(
+            read(by_hand).unwrap()[0].params[1].keys[0].ease,
+            Ease::LINEAR
+        );
     }
 
     #[test]

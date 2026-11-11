@@ -760,8 +760,10 @@ fn prepare_with(
                 prepared.glyph = Some((from, to));
             }
         }
-        // Unreachable: a motion effect returned above, it has no per-cell action.
-        Effect::Wave | Effect::Jitter | Effect::Scatter | Effect::Trails => {}
+        // A motion effect returned above: a new one must fail loudly, not pass as a filter.
+        Effect::Wave | Effect::Jitter | Effect::Scatter | Effect::Trails => {
+            unreachable!("a motion effect has no per-cell action")
+        }
     }
     prepared
 }

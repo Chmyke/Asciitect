@@ -2,8 +2,9 @@
 //! as tracks, keyed like the opacity, without touching the cells (R5b).
 //! INVARIANTS: One track per declared setting, in the order of the declaration; every value
 //! (constant or key) is of its setting's kind and within its bounds. A number follows the curves
-//! of its keys, then lands on its step and within its bounds; any other setting holds the value
-//! of its last key until the next one, so its keys are all `Ease::Hold`.
+//! of its keys, then lands on its step and within its bounds; any other setting, and a number
+//! declared held, holds the value of its last key until the next one, so its keys are all
+//! `Ease::Hold`.
 
 use crate::GlyphId;
 use crate::motion::{Ease, Key, Track};
@@ -131,7 +132,7 @@ impl LiveEffect {
             None => track.value = value,
             Some(frame) => {
                 track.set_key(frame, value);
-                if !matches!(decl, Param::Number { .. }) {
+                if decl.is_held() {
                     track.set_ease(frame, Ease::Hold);
                 }
             }
@@ -140,17 +141,19 @@ impl LiveEffect {
     }
 
     /// Sets the key of setting `param` at `key.frame` to the key's value, brought within the
-    /// setting, and its curve (held, for anything but a number). A key of the wrong kind changes
-    /// nothing and gives `false`.
+    /// setting, and its curve (held, for a setting that is held: anything but a number that
+    /// blends). A key of the wrong kind changes nothing and gives `false`.
     pub fn put_key(&mut self, param: usize, key: Key<ParamValue>) -> bool {
-        let number = matches!(
-            self.effect.decl().params.get(param),
-            Some(Param::Number { .. })
-        );
+        let held = self
+            .effect
+            .decl()
+            .params
+            .get(param)
+            .is_some_and(Param::is_held);
         if !self.set(param, Some(key.frame), key.value) {
             return false;
         }
-        let ease = if number { key.ease } else { Ease::Hold };
+        let ease = if held { Ease::Hold } else { key.ease };
         self.params[param].set_ease(key.frame, ease)
     }
 
@@ -194,14 +197,13 @@ impl LiveEffect {
 
     /// Whether the effect may be in a document of `frames` frames: one track per declared
     /// setting, every value of its setting's kind and within its bounds, keys sorted, one per
-    /// frame, before `frames`, and held for anything but a number.
+    /// frame, before `frames`, and held for a held setting (anything but a number that blends).
     pub fn fits(&self, frames: usize) -> bool {
         let decl = self.effect.decl();
         self.params.len() == decl.params.len()
             && decl.params.iter().zip(&self.params).all(|(param, track)| {
-                let number = matches!(param, Param::Number { .. });
                 track.holds(frames, |value| param.fits(&value))
-                    && (number || track.keys.iter().all(|key| key.ease == Ease::Hold))
+                    && (!param.is_held() || track.keys.iter().all(|key| key.ease == Ease::Hold))
             })
     }
 
@@ -313,6 +315,19 @@ mod tests {
         let seed = crate::effects::at::jitter::SEED;
         assert!(jitter.put_key(seed, number_key(0, 0, Ease::LINEAR)));
         assert!(jitter.put_key(seed, number_key(10, 10, Ease::LINEAR)));
+        // Stored as hold, whatever curve was passed; a new key by `set` is hold too.
+        assert!(
+            jitter.params[seed]
+                .keys
+                .iter()
+                .all(|k| k.ease == Ease::Hold)
+        );
+        assert!(jitter.set(seed, Some(12), ParamValue::Number(7)));
+        assert_eq!(jitter.params[seed].keys[2].ease, Ease::Hold);
+        assert!(jitter.fits(20));
+        jitter.params[seed].keys[0].ease = Ease::LINEAR;
+        assert!(!jitter.fits(20), "a held number requires hold");
+        jitter.params[seed].keys[0].ease = Ease::Hold;
         assert_eq!(jitter.value_at(seed, 5), ParamValue::Number(0));
         assert_eq!(jitter.value_at(seed, 10), ParamValue::Number(10));
         // A number that is not held still follows its curve.

@@ -205,8 +205,6 @@ fn the_filters_button_lists_the_four_filters_and_one_opens_its_panel() {
     );
 }
 
-/// In the smallest window as in the usual one, the button ends the row of the tabs of the right
-/// column, as tall as they are: the row keeps its height, so nothing under it moves.
 #[test]
 fn filters_do_not_list_the_motion_effects() {
     let mut window = window();
@@ -222,6 +220,8 @@ fn filters_do_not_list_the_motion_effects() {
     }
 }
 
+/// In the smallest window as in the usual one, the button ends the row of the tabs of the right
+/// column, as tall as they are: the row keeps its height, so nothing under it moves.
 #[test]
 fn the_filters_button_ends_the_header_of_the_layer_section() {
     for size in [
