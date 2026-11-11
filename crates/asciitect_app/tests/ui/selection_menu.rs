@@ -36,7 +36,14 @@ fn a_right_click_with_select_opens_the_menu_and_erases_nothing() {
     drag(&mut window, &[(1, 1), (2, 2)]);
     right_click(&mut window, 1, 1);
     assert!(menu_open(&window), "the right button opens the menu");
-    let cell = window.state().editor.session.doc().cel(0, 0).unwrap().get(1, 1);
+    let cell = window
+        .state()
+        .editor
+        .session
+        .doc()
+        .cel(0, 0)
+        .unwrap()
+        .get(1, 1);
     assert!(!cell.unwrap().is_empty(), "and erases nothing");
     press_key(&mut window, Modifiers::NONE, Key::Escape);
     assert!(!menu_open(&window), "Escape closes it");
@@ -62,7 +69,10 @@ fn the_keyboard_opens_the_menu_moves_chooses_and_closes_it() {
     press_key(&mut window, Modifiers::NONE, Key::ArrowUp);
     press_key(&mut window, Modifiers::NONE, Key::Enter);
     assert!(!menu_open(&window), "Enter chooses and closes");
-    assert!(window.state().editor.session.selection().is_none(), "Deselect");
+    assert!(
+        window.state().editor.session.selection().is_none(),
+        "Deselect"
+    );
 }
 
 #[test]

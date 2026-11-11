@@ -4,8 +4,8 @@ use super::*;
 use crate::effects::Chain;
 use crate::history::Selections;
 use crate::shape::{flood_region, lasso_region, matching_region};
-use crate::turn::turned_glyph;
 use crate::transform::Transform;
+use crate::turn::turned_glyph;
 use crate::{Composition, Font, FontError, TextArt, Turn, read_text_art};
 use std::sync::Arc;
 
@@ -821,7 +821,12 @@ impl Session {
             .filter(|(_, _, cell)| !cell.is_empty())
             .collect();
         let (cols, rows) = (self.doc.cols(), self.doc.rows());
-        self.require_cells(self.doc.layers().len() + 1, self.doc.frames().len(), cols, rows)?;
+        self.require_cells(
+            self.doc.layers().len() + 1,
+            self.doc.frames().len(),
+            cols,
+            rows,
+        )?;
         self.one_step(|session| {
             if cut {
                 session.write(cells.iter().map(|&(x, y, _)| (x, y, Cell::EMPTY)));

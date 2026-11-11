@@ -139,7 +139,11 @@ fn escape_or_a_click_outside_closes_the_menu_and_changes_nothing() {
     let mut window = window();
     click_select(&mut window);
     click_select(&mut window);
-    assert_eq!(menu_rows(&window), 3, "with no selection, a second click opens the menu");
+    assert_eq!(
+        menu_rows(&window),
+        3,
+        "with no selection, a second click opens the menu"
+    );
     press(&mut window, Key::Escape);
     assert_eq!(menu_rows(&window), 0, "Escape closes the menu");
     assert_eq!(shape(&window), SelectShape::Rect);
@@ -488,16 +492,21 @@ fn a_rectangle_is_outlined_all_around_one_point_outside() {
     let (first, last) = (cell_rect(&window, 2, 2), cell_rect(&window, 4, 3));
     let outline = first.union(last);
     let blue = |at: Pos2| blue_at(&window, &shown, at);
-    for at in [
-        outline.left_top() - vec2(0.5, 0.5),
-        outline.right_top() + vec2(0.5, -0.5),
-        outline.right_bottom() + vec2(0.5, 0.5),
-        outline.left_bottom() + vec2(-0.5, 0.5),
-        pos2(outline.center().x, outline.top() - 0.5),
-        pos2(outline.center().x, outline.bottom() + 0.5),
-        pos2(outline.left() - 0.5, outline.center().y),
-        pos2(outline.right() + 0.5, outline.center().y),
-    ] {
+    // At a quarter and three quarters of each side: the handles of the Select tool cover the
+    // corners and the middles.
+    let along = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let mut points = Vec::new();
+    for t in [0.25, 0.75] {
+        let x = along(outline.left(), outline.right(), t);
+        let y = along(outline.top(), outline.bottom(), t);
+        points.extend([
+            pos2(x, outline.top() - 0.5),
+            pos2(x, outline.bottom() + 0.5),
+            pos2(outline.left() - 0.5, y),
+            pos2(outline.right() + 0.5, y),
+        ]);
+    }
+    for at in points {
         assert!(blue(at), "{at:?} on the outline");
     }
     assert!(

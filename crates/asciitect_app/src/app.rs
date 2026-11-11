@@ -717,11 +717,14 @@ impl App {
         }
         let session = &editor.session;
         let (cols, rows) = (session.doc().cols(), session.doc().rows());
-        let on_selection = editor.canvas_image.zip(session.selection()).map(|(image, region)| {
-            let bounds = region.bounds();
-            let (x, y) = crate::canvas_overlay::on_screen(session, (bounds.x, bounds.y));
-            crate::view::cells_rect(image, cols, rows, x, y, bounds.w, bounds.h).center()
-        });
+        let on_selection = editor
+            .canvas_image
+            .zip(session.selection())
+            .map(|(image, region)| {
+                let bounds = region.bounds();
+                let (x, y) = crate::canvas_overlay::on_screen(session, (bounds.x, bounds.y));
+                crate::view::cells_rect(image, cols, rows, x, y, bounds.w, bounds.h).center()
+            });
         on_selection
             .or(editor.canvas_area.map(|area| area.center()))
             .unwrap_or(egui::Pos2::ZERO)

@@ -566,7 +566,14 @@ mod tests {
             });
             let now = rendered(ppp, move |painter| {
                 let shape = Region::rect(0, 0, w, h).unwrap();
-                paint_bands(painter, image, (cols, rows), (x, y), &Lines::of(&shape), false);
+                paint_bands(
+                    painter,
+                    image,
+                    (cols, rows),
+                    (x, y),
+                    &Lines::of(&shape),
+                    false,
+                );
             });
             let differ = before
                 .enumerate_pixels()
@@ -593,7 +600,10 @@ mod tests {
     #[test]
     fn the_ants_walk_along_the_line_and_stay_on_it() {
         assert_eq!(dashes(0.0, 16.0, 0.0), vec![(0.0, 4.0), (8.0, 12.0)]);
-        assert_eq!(dashes(0.0, 16.0, 2.0), vec![(0.0, 2.0), (6.0, 10.0), (14.0, 16.0)]);
+        assert_eq!(
+            dashes(0.0, 16.0, 2.0),
+            vec![(0.0, 2.0), (6.0, 10.0), (14.0, 16.0)]
+        );
         assert_eq!(dashes(3.0, 5.0, 0.0), vec![(3.0, 4.0)]);
         assert!(dashes(5.0, 7.0, 0.0).is_empty(), "a gap");
     }
@@ -736,7 +746,14 @@ mod tests {
             ..Default::default()
         };
         let mut output = ctx.run_ui(input, |ui| {
-            paint_bands(&ui.painter_at(sight), image, (side, side), (0, 0), lines, true);
+            paint_bands(
+                &ui.painter_at(sight),
+                image,
+                (side, side),
+                (0, 0),
+                lines,
+                true,
+            );
         });
         output.textures_delta.clear();
         output

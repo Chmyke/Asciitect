@@ -64,6 +64,7 @@ mod text;
 mod text_export;
 mod theme;
 mod tooltips;
+mod transform_handles;
 mod turn;
 mod typographer;
 mod web_backup;

@@ -2717,7 +2717,12 @@ mod tests {
         select(&mut s, (1, 1), (4, 3));
         assert_eq!(
             s.selection(),
-            Some(&Region::from(CellRect { x: 1, y: 1, w: 2, h: 2 }))
+            Some(&Region::from(CellRect {
+                x: 1,
+                y: 1,
+                w: 2,
+                h: 2
+            }))
         );
         s.set_combine(Combine::Intersect);
         select(&mut s, (5, 0), (5, 0));
@@ -2799,7 +2804,11 @@ mod tests {
     fn invert_selects_what_the_selection_leaves_out() {
         let mut s = session();
         s.invert_selection();
-        assert_eq!(s.selection(), Region::rect(0, 0, 6, 4).as_ref(), "none: all");
+        assert_eq!(
+            s.selection(),
+            Region::rect(0, 0, 6, 4).as_ref(),
+            "none: all"
+        );
         s.clear_selection();
         select(&mut s, (0, 0), (5, 2));
         s.invert_selection();
@@ -2834,19 +2843,31 @@ mod tests {
         let on_new = |s: &Session, x, y| !s.doc().cel(1, 0).unwrap().get(x, y).unwrap().is_empty();
         assert!(on_new(&s, 1, 1), "copied");
         assert!(!on_new(&s, 4, 3), "only what was selected");
-        assert!(!s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "a copy");
-        assert!(s.selection().is_some(), "the selection stays, on the new layer");
+        assert!(
+            !s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "a copy"
+        );
+        assert!(
+            s.selection().is_some(),
+            "the selection stays, on the new layer"
+        );
         s.undo();
         assert_eq!(s.doc().layers().len(), 1, "one step");
         assert!(s.set_layer(0));
         select(&mut s, (0, 0), (2, 2));
         s.layer_via(true).unwrap();
         assert!(on_new(&s, 1, 1));
-        assert!(s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "cut");
+        assert!(
+            s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "cut"
+        );
         assert!(!s.doc().cel(0, 0).unwrap().get(4, 3).unwrap().is_empty());
         s.undo();
         assert_eq!(s.doc().layers().len(), 1);
-        assert!(!s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "back");
+        assert!(
+            !s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "back"
+        );
     }
 
     fn scaled(scale_x: f64, scale_y: f64) -> crate::transform::Transform {
@@ -2867,14 +2888,20 @@ mod tests {
         s.transform_selection(scaled(-1.0, 1.0), (0, 0));
         assert!(s.is_transforming());
         assert_eq!(s.doc(), &before, "nothing written yet");
-        assert_eq!(s.selection_preview_at(0, 0).unwrap().ink.unwrap().glyph.0, 35);
+        assert_eq!(
+            s.selection_preview_at(0, 0).unwrap().ink.unwrap().glyph.0,
+            35
+        );
         s.clear_selection();
         assert!(!s.has_floating_selection());
         assert_eq!(s.doc(), &before, "Escape gives them back");
         assert!(s.selection().is_some(), "and keeps the selection");
         s.transform_selection(scaled(-1.0, 1.0), (0, 0));
         s.commit_floating();
-        assert_eq!((glyph_at(&s, 0, 0), glyph_at(&s, 1, 0)), (Some(35), Some(65)));
+        assert_eq!(
+            (glyph_at(&s, 0, 0), glyph_at(&s, 1, 0)),
+            (Some(35), Some(65))
+        );
         s.undo();
         assert_eq!(s.doc(), &before, "one undo step");
     }
@@ -2891,7 +2918,11 @@ mod tests {
         s.transform_selection(scaled(0.25, 1.0), (0, 0));
         s.transform_selection(crate::transform::Transform::IDENTITY, (0, 0));
         s.commit_floating();
-        assert_eq!(s.doc(), &before, "shrunk to one cell and back: nothing lost");
+        assert_eq!(
+            s.doc(),
+            &before,
+            "shrunk to one cell and back: nothing lost"
+        );
     }
 
     #[test]
@@ -2903,7 +2934,11 @@ mod tests {
         assert_eq!((frame.x, frame.y, frame.w, frame.h), (1, 1, 1, 1));
         s.transform_selection(scaled(2.0, 1.0), (1, 0));
         let frame = s.transform_frame().unwrap();
-        assert_eq!((frame.x, frame.y), (1, 1), "the box before the transformation");
+        assert_eq!(
+            (frame.x, frame.y),
+            (1, 1),
+            "the box before the transformation"
+        );
         assert_eq!(frame.offset, (1, 0));
         // Two cells wide about the middle of (1, 1), a half cell going left: (0, 1) and (1, 1);
         // moved one cell right by the offset: (1, 1) and (2, 1).

@@ -96,6 +96,8 @@ pub struct Editor {
     /// Where a right-click with the Select tool asked for the menu of the selection, until the
     /// program opens it there.
     pub menu_at: Option<eframe::egui::Pos2>,
+    /// A handle of the transformation being dragged.
+    pub transform_drag: Option<crate::transform_handles::Drag>,
     /// Smooth wheel travel, in points, not yet worth a zoom step.
     pub wheel: f32,
     /// The size the open size panel would give the canvas.
@@ -131,6 +133,7 @@ impl Editor {
             canvas_ppp: 1.0,
             selection_bar: None,
             menu_at: None,
+            transform_drag: None,
             wheel: 0.0,
             resize_preview: None,
             handle_drag: None,

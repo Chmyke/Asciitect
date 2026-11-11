@@ -400,12 +400,17 @@ impl Region {
     pub fn intersection(&self, other: &Region) -> Option<Region> {
         let left = self.x.max(other.x);
         let top = self.y.max(other.y);
-        let right = (i64::from(self.x) + i64::from(self.w)).min(i64::from(other.x) + i64::from(other.w));
-        let bottom = (i64::from(self.y) + i64::from(self.h)).min(i64::from(other.y) + i64::from(other.h));
+        let right =
+            (i64::from(self.x) + i64::from(self.w)).min(i64::from(other.x) + i64::from(other.w));
+        let bottom =
+            (i64::from(self.y) + i64::from(self.h)).min(i64::from(other.y) + i64::from(other.h));
         if right <= i64::from(left) || bottom <= i64::from(top) {
             return None;
         }
-        let (w, h) = ((right - i64::from(left)) as u32, (bottom - i64::from(top)) as u32);
+        let (w, h) = (
+            (right - i64::from(left)) as u32,
+            (bottom - i64::from(top)) as u32,
+        );
         if self.is_rect() && other.is_rect() {
             return Region::rect(left, top, w, h);
         }

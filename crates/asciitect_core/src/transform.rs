@@ -85,10 +85,7 @@ impl Transform {
     fn forward(&self, (x, y): (f64, f64), pivot: (f64, f64)) -> (f64, f64) {
         let (sin, cos) = self.turned().to_radians().sin_cos();
         let (dx, dy) = ((x - pivot.0) * self.scale_x, (y - pivot.1) * self.scale_y);
-        (
-            pivot.0 + dx * cos - dy * sin,
-            pivot.1 + dx * sin + dy * cos,
-        )
+        (pivot.0 + dx * cos - dy * sin, pivot.1 + dx * sin + dy * cos)
     }
 
     /// Where the point `q` of the result comes from, about `pivot`, in pixels.
@@ -119,10 +116,14 @@ pub fn transform<T: Copy + PartialEq>(
     }
     let (cw, ch) = (f64::from(cell.0.max(1)), f64::from(cell.1.max(1)));
     let pivot = pivot(w, h, (cw, ch), &t);
-    let corners = [(0.0, 0.0), (f64::from(w) * cw, 0.0), (0.0, f64::from(h) * ch)]
-        .into_iter()
-        .chain([(f64::from(w) * cw, f64::from(h) * ch)])
-        .map(|corner| t.forward(corner, pivot));
+    let corners = [
+        (0.0, 0.0),
+        (f64::from(w) * cw, 0.0),
+        (0.0, f64::from(h) * ch),
+    ]
+    .into_iter()
+    .chain([(f64::from(w) * cw, f64::from(h) * ch)])
+    .map(|corner| t.forward(corner, pivot));
     let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for (x, y) in corners {
         (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
@@ -345,13 +346,18 @@ mod tests {
         let line = ["##########"];
         let out = run(&line, (8, 8), turned(30.0)).unwrap();
         // Every row the slope crosses holds a run of `#`, each run starting right of the last.
-        let starts: Vec<usize> = rows(&out)
-            .iter()
-            .filter_map(|row| row.find('#'))
-            .collect();
+        let starts: Vec<usize> = rows(&out).iter().filter_map(|row| row.find('#')).collect();
         assert!(starts.len() >= 4, "{:?}", rows(&out));
-        assert!(starts.windows(2).all(|pair| pair[0] <= pair[1]), "{:?}", rows(&out));
-        assert!(rows(&out).iter().all(|row| row.chars().all(|c| c == '#' || c == ' ')));
+        assert!(
+            starts.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{:?}",
+            rows(&out)
+        );
+        assert!(
+            rows(&out)
+                .iter()
+                .all(|row| row.chars().all(|c| c == '#' || c == ' '))
+        );
     }
 
     #[test]
