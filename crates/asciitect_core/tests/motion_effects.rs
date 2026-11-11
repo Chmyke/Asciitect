@@ -1,6 +1,7 @@
 //! Wave, Jitter and Scatter: the pure functions that move the cells of a grid (R5c).
 
-use asciitect_core::effects::{Effect, Param, ParamValue, Settings, at, moved, stays};
+use asciitect_core::density::bayer;
+use asciitect_core::effects::{Effect, Param, ParamValue, Settings, at, moved, stays, trailed};
 use asciitect_core::noise::{draw, scaled};
 use asciitect_core::{Cell, ColorId, GlyphId, Grid, Ink, LiveEffect};
 
@@ -662,4 +663,186 @@ fn a_wave_phase_floors_a_negative_path() {
     // = -3 (truncation would give -2).
     let g = single(41, 1, (20, 0));
     assert_eq!(lone(&wave(16, 4, false, 10, &g)), (17, 0));
+}
+
+// ---- Trails ----
+
+fn trail_settings(length: i32, thin_out: bool) -> Settings {
+    settings(
+        Effect::Trails,
+        &[
+            (at::trails::LENGTH, length),
+            (at::trails::FADE, i32::from(thin_out)),
+        ],
+    )
+}
+
+fn solid(length: i32) -> Settings {
+    trail_settings(length, false)
+}
+
+fn thin(length: i32) -> Settings {
+    trail_settings(length, true)
+}
+
+#[test]
+fn a_trail_shows_earlier_frames_only_where_now_is_empty() {
+    let now = grid(&["..c."]);
+    let earlier = [grid(&["a..."]), grid(&[".b.."])];
+    assert_eq!(rows(&trailed(&now, &earlier, &solid(2))), ["abc."]);
+}
+
+#[test]
+fn the_nearest_earlier_frame_wins() {
+    let now = grid(&["...."]);
+    let earlier = [grid(&["a..."]), grid(&["bb.."])];
+    assert_eq!(rows(&trailed(&now, &earlier, &solid(2))), ["ab.."]);
+}
+
+#[test]
+fn a_trail_is_no_longer_than_its_length() {
+    let now = grid(&["..."]);
+    let earlier = [grid(&["..."]), grid(&["a.."])];
+    assert_eq!(rows(&trailed(&now, &earlier, &solid(1))), ["..."]);
+    assert_eq!(rows(&trailed(&now, &earlier, &solid(2))), ["a.."]);
+}
+
+#[test]
+fn nothing_trails_before_the_first_frame() {
+    let now = grid(&["a.b", "..."]);
+    for length in [1, 8] {
+        for s in [solid(length), thin(length)] {
+            assert_eq!(trailed(&now, &[], &s), now, "length {length}");
+        }
+    }
+    // Fewer earlier frames than Length: the ones there are used.
+    let earlier = [grid(&["...", "c.."])];
+    assert_eq!(rows(&trailed(&now, &earlier, &solid(8))), ["a.b", "c.."]);
+}
+
+#[test]
+fn a_background_only_cell_is_not_empty() {
+    let mut now = grid(&["..."]);
+    let bg_only = Cell {
+        ink: None,
+        bg: Some(ColorId(2)),
+    };
+    now.set(0, 0, bg_only);
+    let earlier = [grid(&["aaa"])];
+    let out = trailed(&now, &earlier, &solid(1));
+    assert_eq!(out.get(0, 0), Some(bg_only), "kept, not replaced");
+    assert_eq!(rows(&out), [".aa"]);
+
+    // A background-only cell of an earlier frame can trail.
+    let earlier = [now.clone()];
+    let out = trailed(&grid(&["..."]), &earlier, &solid(1));
+    assert_eq!(out.get(0, 0), Some(bg_only));
+}
+
+#[test]
+fn a_cell_of_now_is_never_touched() {
+    let now = grid(&["ab"]);
+    let earlier = [grid(&["cd"])];
+    assert_eq!(trailed(&now, &earlier, &solid(1)), now);
+}
+
+/// 4 by 4 earlier frames, empty except the one of age `age` (1 is the previous frame), which is
+/// full of `x`.
+fn only_age(age: usize, count: usize) -> Vec<Grid> {
+    (1..=count)
+        .map(|k| {
+            if k == age {
+                grid(&["xxxx"; 4])
+            } else {
+                Grid::new(4, 4)
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn thin_out_holes_grow_with_age() {
+    assert_eq!(bayer(0, 0), 0);
+    assert_eq!(bayer(1, 0), 8);
+    assert_eq!(bayer(0, 3), 15);
+    let now = Grid::new(4, 4);
+    let shows = |age: usize, x: i32, y: i32| {
+        !trailed(&now, &only_age(age, 3), &thin(3))
+            .get(x, y)
+            .unwrap()
+            .is_empty()
+    };
+    for age in 1..=3 {
+        assert!(!shows(age, 0, 0), "level 0, age {age}");
+        assert!(shows(age, 0, 3), "level 15, age {age}");
+    }
+    assert!(shows(1, 1, 0) && shows(2, 1, 0), "level 8, ages 1 and 2");
+    assert!(!shows(3, 1, 0), "level 8, age 3");
+}
+
+#[test]
+fn thin_out_follows_the_exact_integer_rule() {
+    let now = Grid::new(4, 4);
+    for length in 1..=8i32 {
+        for age in 1..=length as usize {
+            let out = trailed(&now, &only_age(age, length as usize), &thin(length));
+            for y in 0..4 {
+                for x in 0..4 {
+                    let want =
+                        bayer(x as u32, y as u32) as u32 * (length as u32 + 1) >= 16 * age as u32;
+                    assert_eq!(
+                        !out.get(x, y).unwrap().is_empty(),
+                        want,
+                        "length {length} age {age} cell ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn solid_ignores_the_pattern() {
+    let now = Grid::new(4, 4);
+    let out = trailed(&now, &only_age(3, 3), &solid(3));
+    assert_eq!(rows(&out), ["xxxx"; 4]);
+}
+
+#[test]
+fn a_thinned_cell_does_not_let_an_older_one_through() {
+    // Length 8, level 8 at (1, 0): shown up to age 4. Age 5 is the first non-empty, and thinned
+    // away; the older frames (also full) must not be looked at instead.
+    let now = Grid::new(4, 4);
+    let mut earlier = only_age(5, 8);
+    earlier[5] = grid(&["yyyy"; 4]);
+    earlier[7] = grid(&["zzzz"; 4]);
+    let out = trailed(&now, &earlier, &thin(8));
+    assert!(out.get(1, 0).unwrap().is_empty());
+    // At level 15 age 5 shows: 15 * 9 = 135 >= 80.
+    assert_eq!(rows(&out)[3].chars().next(), Some('x'));
+}
+
+#[test]
+fn degenerate_grids_do_not_panic() {
+    for (cols, rws) in [(1, 1), (0, 0), (0, 3), (3, 0)] {
+        let now = Grid::new(cols, rws);
+        let earlier = [Grid::new(cols, rws), Grid::new(cols, rws)];
+        for s in [solid(8), thin(8)] {
+            for e in [&earlier[..], &[]] {
+                let out = trailed(&now, e, &s);
+                assert_eq!((out.cols(), out.rows()), (cols, rws));
+            }
+        }
+    }
+    let now = Grid::new(1, 1);
+    let mut full = Grid::new(1, 1);
+    full.set(0, 0, letter('q'));
+    // (0, 0) is level 0: Thin out shows nothing, Solid shows the cell.
+    assert!(
+        trailed(&now, &[full.clone()], &thin(8))
+            .get(0, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(trailed(&now, &[full.clone()], &solid(8)), full);
 }
