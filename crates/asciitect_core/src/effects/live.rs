@@ -113,6 +113,21 @@ impl LiveEffect {
         decl.fitted(&values)
     }
 
+    /// The path a wave has run before `frame`: the sum of Speed over the frames `0..frame`, 0 for
+    /// any effect but Wave. Summing the speeds (not multiplying) keeps an animated Speed from
+    /// making the wave jump.
+    pub fn travel(&self, frame: usize) -> i64 {
+        if self.effect != Effect::Wave {
+            return 0;
+        }
+        (0..frame)
+            .map(|f| match self.value_at(super::at::wave::SPEED, f) {
+                ParamValue::Number(n) => i64::from(n),
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// Sets setting `param`: its constant for `None`, else its key at that frame (a new key of a
     /// number is linear, of anything else held; an existing key keeps its curve). The value is
     /// brought within the setting (`Param::fit`). One of the wrong kind, or a setting the effect

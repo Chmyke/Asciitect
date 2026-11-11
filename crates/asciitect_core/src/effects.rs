@@ -12,11 +12,13 @@ use asciitect_text::{EffectText, Lang, Phrase, ToolText, WorkshopText};
 
 mod chain;
 mod live;
+mod moving;
 
 pub use chain::Chain;
 #[cfg(any(test, feature = "testing"))]
 pub use chain::chain_builds;
 pub use live::{LiveEffect, MAX_EFFECTS};
+pub use moving::{moved, stays};
 
 use crate::nearest::{Nearest, from_oklch, oklch};
 use crate::oklab::{distance, pow};
