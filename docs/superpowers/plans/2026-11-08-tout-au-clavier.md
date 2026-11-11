@@ -443,7 +443,7 @@ scroll.
 
 ## État
 
-**Fait le 2026-11-08**, version 0.1.21, branche `tout-au-clavier` (main fusionné deux fois : menu d'aide, puis mode dessin). Verdict : `verify.ps1` PASS (tous les tests, clippy, contrôles du projet, banc Edge « ALL CHECKS PASSED » ; Linux non lancé, c'est `-Linux` sur le Pi). Premier passage : seul le nouveau scénario du banc échouait (il rechargeait avant l'écriture des réglages, une seconde après le changement) ; corrigé en attendant l'écriture.
+**Fait le 2026-11-08**, version 0.1.22 (renumérotée : la 0.1.21 publiée porte les GIF des koïs), branche `tout-au-clavier` (main fusionné deux fois : menu d'aide, puis mode dessin). Verdict : `verify.ps1` PASS (tous les tests, clippy, contrôles du projet, banc Edge « ALL CHECKS PASSED » ; Linux non lancé, c'est `-Linux` sur le Pi). Premier passage : seul le nouveau scénario du banc échouait (il rechargeait avant l'écriture des réglages, une seconde après le changement) ; corrigé en attendant l'écriture.
 
 Ce qui existe : table de raccourcis à deux touches par action (trois sortes de liaison), enregistrée dans les préférences ; curseur de case aux flèches, Entrée appuie et relâche ; bulle de glyphe sur C ; touches de couleurs, d'images et de calques ; éditeur de raccourcis (touche prise : prévenir et proposer) ; feuille F1 à quatre colonnes avec page Souris ; test `no_mouse` (un dessin sans aucun événement de souris) et scénario du banc `a changed shortcut survives a reload`.
 
