@@ -755,8 +755,13 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             } else {
                 changed.locked = !changed.locked;
             }
-            panel.playback.stop();
+            // A way of looking at the drawing, or of guarding it: a playback goes on, as for the
+            // solo, unless something else changed since the last frame.
+            let before = editor.session.revision();
             editor.session.update_layer_at(layer, changed);
+            if panel.revision == before {
+                panel.revision = editor.session.revision();
+            }
         }
         let indent = NAME_LEFT + f32::from(properties.depth) * INDENT;
         let name_left = if let Some(group) = properties.group {

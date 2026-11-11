@@ -3,8 +3,8 @@
 // the bottom layer fills every cell with the one background BG and no other layer sets a
 // background. With --on-color (the koi pond, by Mickaël's choice), cells keep their colors but
 // every colored cell carries a glyph, of a color at least MIN_GAP away from its background in
-// one channel, so that the texture is in the characters. With --backdrop (the slime, by
-// Mickaël's choice), the backgrounds are free (a plain backdrop, a ground, a jelly) but, in the
+// one channel, so that the texture is in the characters. With --backdrop (made for the
+// slime, retired in 2026-11), the backgrounds are free (a plain backdrop, a ground, a jelly) but, in the
 // picture as shown, every cell has one and every glyph stands out from it by a contrast ratio
 // of at least MIN_CONTRAST: the backgrounds never take over from the characters.
 // Exit code 1, with the first faults, when a piece breaks the rule.

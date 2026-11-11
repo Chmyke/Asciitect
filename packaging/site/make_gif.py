@@ -2,7 +2,7 @@
 
     python make_gif.py <frames dir> <out dir>
 
-<frames dir> holds one folder per clip (editor, frames, timelapse, glyph), each with fNNN.png
+<frames dir> holds one folder per clip (the CLIPS below), each with fNNN.png
 images and a frames.log whose tags set how long an image stays. <out dir> receives, for each
 clip, <clip>.gif and <clip>-poster.png (the image tagged poster, else the first settled one).
 Exits with an error when a clip is missing, a log does not match its images, a GIF is larger
@@ -17,7 +17,7 @@ import sys
 
 from PIL import Image, ImageChops, ImageSequence
 
-CLIPS = ("editor", "frames", "timelapse", "glyph")
+CLIPS = ("editor", "frames", "timelapse", "glyph", "replace", "layers-film")
 MAX_BYTES = 4_000_000
 MIN_DELAY_MS = 20  # browsers raise any shorter delay to 100 ms
 TRANSPARENT = 255  # the palette index the 255-color quantization leaves free

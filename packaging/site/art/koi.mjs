@@ -13,14 +13,14 @@ const H = 31;
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function hash(x, y, seed = 0) {
+export function hash(x, y, seed = 0) {
   let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
 /** Smooth value noise in [0, 1]. */
-function noise(x, y, seed = 0) {
+export function noise(x, y, seed = 0) {
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   const s = (t) => t * t * (3 - 2 * t);
@@ -36,14 +36,14 @@ function noise(x, y, seed = 0) {
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 
 /** Characters from the lightest to the densest, to shade water and leaves. */
-const WATER = ['.', ',', '-', '~', '='];
-const LEAF = ["'", '.', ':', ';', '"', '+'];
+export const WATER = ['.', ',', '-', '~', '='];
+export const LEAF = ["'", '.', ':', ';', '"', '+'];
 
 /**
  * The cell of a ramp of colors at `t`: the nearer step as background, and a character in the
  * next step, denser the nearer `t` lies to that step. Every cell has its character.
  */
-function shade(colors, t, x, y, glyphs) {
+export function shade(colors, t, x, y, glyphs) {
   const n = colors.length - 1;
   const p = clamp(clamp(t, 0, 1) * n + (BAYER[(y % 4) * 4 + (x % 4)] - 0.5) * 0.3, 0, n);
   const i = Math.min(Math.floor(p), n - 1);
@@ -53,7 +53,7 @@ function shade(colors, t, x, y, glyphs) {
 }
 
 /** The glyph of a ray pointing along angle `a` (screen axes, y down). */
-function ray(a) {
+export function ray(a) {
   const c = Math.abs(Math.cos(a));
   const s = Math.abs(Math.sin(a));
   if (s > 2 * c) return '|';
@@ -61,7 +61,7 @@ function ray(a) {
   return Math.cos(a) * Math.sin(a) > 0 ? '\\' : '/';
 }
 
-const C = {
+export const C = {
   water: ['#2c9d90', '#21877f', '#19716d', '#135b5d', '#0e464c', '#0a343c'],
   ripple: '#3fb0a0',
   glint: '#8fe3cf',
