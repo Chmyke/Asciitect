@@ -72,11 +72,16 @@ pub fn ramp(font: &Font, chars: &str) -> Ramp {
     ramp
 }
 
+/// The Bayer level, from 0 to 15, of cell (`x`, `y`): its place in the tile of 4 by 4 cells.
+pub fn bayer(x: u32, y: u32) -> u8 {
+    BAYER[(y & 3) as usize][(x & 3) as usize]
+}
+
 /// Where cell (`x`, `y`) lies in the Bayer tile, from -15/32 to 15/32, as a share of a step:
 /// the levels are read at their middle, `(level + 1/2) / 16 - 1/2`, so that the 16 cells of a
 /// tile are symmetric about 0 and none reaches half a step.
 pub fn swing(x: u32, y: u32) -> f32 {
-    let level = f32::from(BAYER[(y & 3) as usize][(x & 3) as usize]);
+    let level = f32::from(bayer(x, y));
     (level + 0.5) / 16.0 - 0.5
 }
 
@@ -156,6 +161,16 @@ mod tests {
         // `.` now lights every pixel: it is the darkest.
         font.bits_mut(GlyphId(2)).unwrap().fill(true);
         assert_eq!(chars(&ramp(&font, "#.+")), "+#.");
+    }
+
+    #[test]
+    fn bayer_reads_the_tile() {
+        assert_eq!(
+            [bayer(0, 0), bayer(1, 0), bayer(0, 1), bayer(3, 3)],
+            [0, 8, 12, 5]
+        );
+        assert_eq!(bayer(4, 4), bayer(0, 0));
+        assert_eq!(bayer(7, 5), bayer(3, 1));
     }
 
     #[test]

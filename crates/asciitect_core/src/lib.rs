@@ -21,6 +21,7 @@ mod mask;
 mod mirror;
 mod motion;
 pub mod nearest;
+pub mod noise;
 pub mod oklab;
 mod op;
 mod plain_text;
