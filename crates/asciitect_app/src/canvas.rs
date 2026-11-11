@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Combine, Dirty, LayerHandle, ViewId};
+use asciitect_core::{Button, Combine, Dirty, LayerHandle, Tool, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions,
@@ -567,6 +567,17 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
         let pressed = egui_button(button);
         // egui restarts its drag at any press while a button is held, and `drag_started_by`
         // only asks that `pressed` be down: only a press of this very button starts its gesture.
+        // With the Select tool, the right button opens the menu of the selection, as in
+        // Photoshop: the Select tool has no right-click tool of its own.
+        if button == Button::Right
+            && session.tool == Tool::Select
+            && session.gesture_button().is_none()
+            && response.hovered()
+            && pointer.button_pressed(pressed)
+        {
+            editor.menu_at = Some(pos);
+            return;
+        }
         if response.drag_started_by(pressed) && pointer.button_pressed(pressed) {
             session.pointer_down_by(button, x, y);
         } else if response.hovered()

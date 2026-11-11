@@ -536,6 +536,8 @@ pub struct Session {
     selection: Option<Region>,
     /// Grows each time the shape of `selection_outline` may have changed; a move does not count.
     selection_revision: u64,
+    /// The last selection dropped, which Reselect brings back.
+    dropped_selection: Option<Region>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
     /// Counts the changes of the floating content, for views that keep a picture of it.
@@ -646,6 +648,7 @@ impl Session {
             frame: 0,
             selection: None,
             selection_revision: 0,
+            dropped_selection: None,
             clipboard: None,
             floating: None,
             floating_revision: 0,
@@ -2775,6 +2778,75 @@ mod tests {
         click(&mut s, 0, 0);
         assert_eq!(glyph_at(&s, 0, 3), Some(35));
         assert_eq!(glyph_at(&s, 3, 3), None);
+    }
+
+    #[test]
+    fn reselect_brings_back_the_selection_dropped() {
+        let mut s = session();
+        assert!(!s.can_reselect());
+        select(&mut s, (1, 1), (2, 2));
+        let made = s.selection().cloned();
+        s.clear_selection();
+        assert_eq!(s.selection(), None);
+        s.reselect();
+        assert_eq!(s.selection(), made.as_ref());
+        s.set_tool(Tool::Pencil);
+        s.reselect();
+        assert_eq!(s.selection(), made.as_ref(), "after a tool dropped it too");
+    }
+
+    #[test]
+    fn invert_selects_what_the_selection_leaves_out() {
+        let mut s = session();
+        s.invert_selection();
+        assert_eq!(s.selection(), Region::rect(0, 0, 6, 4).as_ref(), "none: all");
+        s.clear_selection();
+        select(&mut s, (0, 0), (5, 2));
+        s.invert_selection();
+        let cells: Vec<(i32, i32)> = s.selection().unwrap().cells().collect();
+        assert_eq!(cells, (0..6).map(|x| (x, 3)).collect::<Vec<_>>());
+        s.select_all();
+        s.invert_selection();
+        assert_eq!(s.selection(), None, "all: none");
+    }
+
+    #[test]
+    fn fill_selection_paints_every_selected_cell_in_one_step() {
+        let mut s = session();
+        select(&mut s, (1, 1), (2, 1));
+        s.brush.glyph = Some(GlyphId(35));
+        s.fill_selection();
+        assert_eq!(glyph_at(&s, 1, 1), Some(35));
+        assert_eq!(glyph_at(&s, 2, 1), Some(35));
+        assert_eq!(glyph_at(&s, 3, 1), None);
+        s.undo();
+        assert_eq!(glyph_at(&s, 1, 1), None);
+    }
+
+    #[test]
+    fn layer_via_copy_and_cut_put_the_cells_on_a_new_layer_above() {
+        let mut s = session();
+        put(&mut s, 1, 1, 65);
+        put(&mut s, 4, 3, 65);
+        select(&mut s, (0, 0), (2, 2));
+        s.layer_via(false).unwrap();
+        assert_eq!((s.doc().layers().len(), s.layer()), (2, 1));
+        let on_new = |s: &Session, x, y| !s.doc().cel(1, 0).unwrap().get(x, y).unwrap().is_empty();
+        assert!(on_new(&s, 1, 1), "copied");
+        assert!(!on_new(&s, 4, 3), "only what was selected");
+        assert!(!s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "a copy");
+        assert!(s.selection().is_some(), "the selection stays, on the new layer");
+        s.undo();
+        assert_eq!(s.doc().layers().len(), 1, "one step");
+        assert!(s.set_layer(0));
+        select(&mut s, (0, 0), (2, 2));
+        s.layer_via(true).unwrap();
+        assert!(on_new(&s, 1, 1));
+        assert!(s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "cut");
+        assert!(!s.doc().cel(0, 0).unwrap().get(4, 3).unwrap().is_empty());
+        s.undo();
+        assert_eq!(s.doc().layers().len(), 1);
+        assert!(!s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(), "back");
     }
 
     #[test]

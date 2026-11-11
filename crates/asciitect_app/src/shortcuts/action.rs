@@ -115,6 +115,18 @@ pub enum Action {
     FlipVertical,
     RotateRight,
     RotateLeft,
+    /// Brings back the last selection dropped.
+    Reselect,
+    /// Selects what the selection leaves out.
+    InvertSelection,
+    /// Paints the brush over the selection.
+    FillSelection,
+    /// Copies the selection to a new layer.
+    LayerViaCopy,
+    /// Moves the selection to a new layer.
+    LayerViaCut,
+    /// Opens the menu of the selection.
+    SelectionMenu,
     PreviousFrame,
     NextFrame,
     FirstFrame,
@@ -163,7 +175,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 106] = [
+    pub const ALL: [Action; 112] = [
         Self::Pencil,
         Self::Eraser,
         Self::Rect,
@@ -228,6 +240,12 @@ impl Action {
         Self::FlipVertical,
         Self::RotateRight,
         Self::RotateLeft,
+        Self::Reselect,
+        Self::InvertSelection,
+        Self::FillSelection,
+        Self::LayerViaCopy,
+        Self::LayerViaCut,
+        Self::SelectionMenu,
         Self::PreviousFrame,
         Self::NextFrame,
         Self::FirstFrame,
@@ -366,6 +384,12 @@ impl Action {
             Self::FlipVertical => "flip-vertical",             // text-ok
             Self::RotateRight => "rotate-right",               // text-ok
             Self::RotateLeft => "rotate-left",                 // text-ok
+            Self::Reselect => "reselect", // text-ok
+            Self::InvertSelection => "invert-selection", // text-ok
+            Self::FillSelection => "fill-selection", // text-ok
+            Self::LayerViaCopy => "layer-via-copy", // text-ok
+            Self::LayerViaCut => "layer-via-cut", // text-ok
+            Self::SelectionMenu => "selection-menu", // text-ok
             Self::PreviousFrame => "previous-frame",           // text-ok
             Self::NextFrame => "next-frame",                   // text-ok
             Self::FirstFrame => "first-frame",                 // text-ok
@@ -482,7 +506,13 @@ impl Action {
             | Self::FlipHorizontal
             | Self::FlipVertical
             | Self::RotateRight
-            | Self::RotateLeft => Group::Selection,
+            | Self::RotateLeft
+            | Self::Reselect
+            | Self::InvertSelection
+            | Self::FillSelection
+            | Self::LayerViaCopy
+            | Self::LayerViaCut
+            | Self::SelectionMenu => Group::Selection,
             Self::PreviousFrame
             | Self::NextFrame
             | Self::FirstFrame
@@ -657,6 +687,12 @@ impl Action {
             Self::FlipVertical => ShortcutText::ActionFlipVertical,
             Self::RotateRight => ShortcutText::ActionRotateRight,
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
+            Self::Reselect => ShortcutText::ActionReselect,
+            Self::InvertSelection => ShortcutText::ActionInvertSelection,
+            Self::FillSelection => ShortcutText::ActionFillSelection,
+            Self::LayerViaCopy => ShortcutText::ActionLayerViaCopy,
+            Self::LayerViaCut => ShortcutText::ActionLayerViaCut,
+            Self::SelectionMenu => ShortcutText::ActionSelectionMenu,
             Self::PreviousFrame => ShortcutText::ActionPreviousFrame,
             Self::NextFrame => ShortcutText::ActionNextFrame,
             Self::FirstFrame => ShortcutText::ActionFirstFrame,
@@ -770,6 +806,12 @@ impl Action {
             Self::FlipVertical => ShortcutText::WhatFlipVertical,
             Self::RotateRight => ShortcutText::WhatRotateRight,
             Self::RotateLeft => ShortcutText::WhatRotateLeft,
+            Self::Reselect => ShortcutText::WhatReselect,
+            Self::InvertSelection => ShortcutText::WhatInvertSelection,
+            Self::FillSelection => ShortcutText::WhatFillSelection,
+            Self::LayerViaCopy => ShortcutText::WhatLayerViaCopy,
+            Self::LayerViaCut => ShortcutText::WhatLayerViaCut,
+            Self::SelectionMenu => ShortcutText::WhatSelectionMenu,
             Self::PreviousFrame => ShortcutText::WhatPreviousFrame,
             Self::NextFrame => ShortcutText::WhatNextFrame,
             Self::FirstFrame => ShortcutText::WhatFirstFrame,
@@ -874,7 +916,7 @@ impl Action {
             Self::CursorDown => [plain(Key::ArrowDown), None],
             Self::PressRelease => [plain(Key::Enter), None],
             Self::SelectAll => [ctrl(Key::A), None],
-            Self::Deselect => [plain(Key::Escape), None],
+            Self::Deselect => [plain(Key::Escape), ctrl(Key::D)],
             Self::Delete => [plain(Key::Delete), None],
             Self::Cut => [ctrl(Key::X), None],
             Self::Copy => [ctrl(Key::C), None],
@@ -883,6 +925,12 @@ impl Action {
             Self::FlipVertical => [shift(Key::V), None],
             Self::RotateRight => [shift(Key::R), None],
             Self::RotateLeft => [shift(Key::L), None],
+            Self::Reselect => [ctrl_shift(Key::D), None],
+            Self::InvertSelection => [ctrl_shift(Key::I), None],
+            Self::FillSelection => [None, None],
+            Self::LayerViaCopy => [ctrl(Key::J), None],
+            Self::LayerViaCut => [ctrl_shift(Key::J), None],
+            Self::SelectionMenu => [shift(Key::F10), None],
             Self::PreviousFrame => [character(','), None],
             Self::NextFrame => [character('.'), None],
             Self::FirstFrame => [plain(Key::Home), None],

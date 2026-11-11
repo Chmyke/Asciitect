@@ -61,10 +61,14 @@ enum Series {
     MoveFrame,
     MoveLayer,
     Layers,
+    Again,
+    Flips,
+    Turns,
+    LayerVia,
 }
 
 impl Series {
-    const ALL: [Series; 11] = [
+    const ALL: [Series; 15] = [
         Self::GlyphColors,
         Self::Backgrounds,
         Self::PreviousNextColor,
@@ -76,6 +80,10 @@ impl Series {
         Self::MoveFrame,
         Self::MoveLayer,
         Self::Layers,
+        Self::Again,
+        Self::Flips,
+        Self::Turns,
+        Self::LayerVia,
     ];
 
     fn members(self) -> &'static [Action] {
@@ -100,6 +108,10 @@ impl Series {
             Self::MoveFrame => &[Action::MoveFrameLeft, Action::MoveFrameRight],
             Self::MoveLayer => &[Action::MoveLayerUp, Action::MoveLayerDown],
             Self::Layers => &[Action::LayerAbove, Action::LayerBelow],
+            Self::Again => &[Action::Reselect, Action::InvertSelection],
+            Self::Flips => &[Action::FlipHorizontal, Action::FlipVertical],
+            Self::Turns => &[Action::RotateRight, Action::RotateLeft],
+            Self::LayerVia => &[Action::LayerViaCopy, Action::LayerViaCut],
         }
     }
 
@@ -116,6 +128,10 @@ impl Series {
             Self::MoveFrame => ShortcutText::SeriesMoveFrame,
             Self::MoveLayer => ShortcutText::SeriesMoveLayer,
             Self::Layers => ShortcutText::SeriesLayers,
+            Self::Again => ShortcutText::SeriesAgain,
+            Self::Flips => ShortcutText::SeriesFlips,
+            Self::Turns => ShortcutText::SeriesTurns,
+            Self::LayerVia => ShortcutText::SeriesLayerVia,
         }
     }
 
@@ -233,6 +249,7 @@ fn short(action: Action) -> Option<ShortcutText> {
         Action::ColorToBackground => Some(ShortcutText::ShortColorToBackground),
         Action::FlipHorizontal => Some(ShortcutText::ShortFlipHorizontal),
         Action::FlipVertical => Some(ShortcutText::ShortFlipVertical),
+        Action::SelectionMenu => Some(ShortcutText::ShortSelectionMenu),
         Action::ToggleReference => Some(ShortcutText::ShortToggleReference),
         Action::Shortcuts => Some(ShortcutText::ShortShortcuts),
         Action::CustomizeShortcuts => Some(ShortcutText::ShortCustomizeShortcuts),
@@ -318,13 +335,15 @@ fn row_of(keys: Keyboard, actions: Vec<Action>, series: Option<Series>) -> Row {
 }
 
 /// The lines of one group of actions: the actions that exist here, in the order of the table,
-/// the sibling ones sharing a line. An entry of the help menu with no key is not listed: the
-/// menu is where it is reached, and it joins the sheet the day it is given a key.
+/// the sibling ones sharing a line. An entry of a menu (help, selection) with no key is not
+/// listed: the menu is where it is reached, and it joins the sheet the day it is given a key.
 pub fn rows(keys: Keyboard, group: Group) -> Vec<Row> {
     keys.actions()
         .filter(|action| action.group() == group)
         .filter(|action| {
-            !(crate::help_menu::ENTRIES.contains(action) && keys.first_key(*action).is_none())
+            let in_a_menu = crate::help_menu::ENTRIES.contains(action)
+                || crate::selection_menu::ENTRIES.contains(action);
+            !(in_a_menu && keys.first_key(*action).is_none())
         })
         .filter_map(|action| match Series::of(action) {
             Some(series) if series.members()[0] != action => None,

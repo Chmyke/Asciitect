@@ -563,11 +563,107 @@ impl Session {
     /// Puts down whatever floats, as Apply does, then drops the selection: what choosing a tool
     /// that draws, or clicking the Select tool again, does.
     pub fn deselect(&mut self) {
-        if self.drag().is_some_and(|drag| drag.tool == Tool::Select) && self.floating.is_none() {
+        if self.floating.is_some() {
+            self.commit_floating();
+        } else {
+            // Ends a selection being dragged out, and a notice about a paste of nothing.
             self.cancel_selection_gesture();
         }
+        self.drop_selection();
+    }
+
+    /// Drops the selection, kept for `reselect`.
+    fn drop_selection(&mut self) {
+        if let Some(region) = self.selection.take() {
+            self.dropped_selection = Some(region);
+            self.selection_revision += 1;
+        }
+    }
+
+    /// Brings back the last selection dropped, cut to the canvas; nothing if none was.
+    pub fn reselect(&mut self) {
+        let Some(region) = self.dropped_selection.clone() else {
+            return;
+        };
+        self.cancel_selection_gesture();
+        self.set_selection(Some(region));
+    }
+
+    /// Whether `reselect` has a selection to bring back.
+    pub fn can_reselect(&self) -> bool {
+        self.dropped_selection.is_some()
+    }
+
+    /// Selects the cells of the canvas the selection leaves out, and only those; with no
+    /// selection, the whole canvas.
+    pub fn invert_selection(&mut self) {
+        self.cancel_selection_gesture();
+        let (cols, rows) = (self.doc.cols(), self.doc.rows());
+        let Some(all) = Region::rect(0, 0, cols, rows) else {
+            return;
+        };
+        let after = match self.selection.as_ref() {
+            Some(region) => all.minus(region),
+            None => Some(all),
+        };
+        match after {
+            Some(region) => self.set_selection(Some(region)),
+            None => self.drop_selection(),
+        }
+    }
+
+    /// Paints the brush over every selected cell of the current layer, as one edit.
+    pub fn fill_selection(&mut self) {
         self.commit_floating();
-        self.set_selection(None);
+        if self.locked() {
+            return;
+        }
+        let Some(region) = self.selection.clone() else {
+            return;
+        };
+        self.finish_palette_edit();
+        let writes: Vec<((i32, i32), Reflection)> = region
+            .cells()
+            .map(|cell| (cell, Reflection::Itself))
+            .collect();
+        let rule = self.brush_rule(&writes);
+        if let Some(edit) = self.mirrored_edit(self.frame, &writes, &rule) {
+            self.commit(edit);
+        }
+    }
+
+    /// Puts the selected cells of the current layer, in the current frame, on a new layer just
+    /// above it, at the same place, and makes it the current layer; `cut` empties them on the
+    /// layer they came from. One undo step; the selection stays, now on the new layer. A cut on
+    /// a locked layer is refused, a copy is not. Refused like `insert_layer` past the budget.
+    pub fn layer_via(&mut self, cut: bool) -> Result<(), DocError> {
+        self.commit_floating();
+        let Some(region) = self.selection.clone() else {
+            return Ok(());
+        };
+        if cut && self.locked() {
+            return Ok(());
+        }
+        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+            return Ok(());
+        };
+        let cells: Vec<(i32, i32, Cell)> = region
+            .cells()
+            .filter_map(|(x, y)| grid.get(x, y).map(|cell| (x, y, cell)))
+            .filter(|(_, _, cell)| !cell.is_empty())
+            .collect();
+        let (cols, rows) = (self.doc.cols(), self.doc.rows());
+        self.require_cells(self.doc.layers().len() + 1, self.doc.frames().len(), cols, rows)?;
+        self.one_step(|session| {
+            if cut {
+                session.write(cells.iter().map(|&(x, y, _)| (x, y, Cell::EMPTY)));
+            }
+            // `insert_layer` checked the budget above: it cannot refuse now.
+            let _ = session.insert_layer();
+            session.write(cells.iter().copied());
+        });
+        self.set_selection(Some(region));
+        Ok(())
     }
 
     /// Whether there is something `deselect` would drop: a selection or floating cells.
@@ -581,7 +677,7 @@ impl Session {
         if self.cancel_selection_gesture() {
             return;
         }
-        self.set_selection(None);
+        self.drop_selection();
     }
 
     /// The selection as it should be drawn right now: the floating cells where they are, the

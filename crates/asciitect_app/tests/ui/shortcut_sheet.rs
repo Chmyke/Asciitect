@@ -39,12 +39,13 @@ fn the_sheet_shows_every_offered_action_once() {
         shown.sort_by_key(|action| action.id());
         shown.dedup();
         assert_eq!(shown.len(), before, "no action twice: {keys:?}");
-        // The entries of the help menu that have no key are reached through the menu.
+        // The entries of a menu (help, selection) that have no key are reached through it.
         let mut offered: Vec<Action> = keys
             .actions()
             .filter(|action| {
-                !(asciitect_app::help_menu::ENTRIES.contains(action)
-                    && keys.first_key(*action).is_none())
+                let in_a_menu = asciitect_app::help_menu::ENTRIES.contains(action)
+                    || asciitect_app::selection_menu::ENTRIES.contains(action);
+                !(in_a_menu && keys.first_key(*action).is_none())
             })
             .collect();
         offered.sort_by_key(|action| action.id());

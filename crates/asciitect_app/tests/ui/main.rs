@@ -50,6 +50,7 @@ mod right_click;
 mod savepoints;
 mod screen_pick;
 mod selection;
+mod selection_menu;
 mod shapes;
 mod shortcut_editor;
 mod shortcut_sheet;

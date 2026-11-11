@@ -168,6 +168,13 @@ pub enum Dialog {
         selected: usize,
         fresh: bool,
     },
+    /// The menu of the selection, opened by a right-click with the Select tool or by its key,
+    /// its top left corner at `at`; `selected` and `fresh` as for `HelpMenu`.
+    SelectionMenu {
+        selected: usize,
+        fresh: bool,
+        at: egui::Pos2,
+    },
     /// The release notes, newest first.
     WhatsNew,
     /// The version, the page of the program and where its fonts and palette come from.
@@ -417,6 +424,14 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     if let Dialog::HelpMenu { selected, fresh } = dialog {
         return crate::help_menu::show(ctx, selected, std::mem::take(fresh));
     }
+    if let Dialog::SelectionMenu {
+        selected,
+        fresh,
+        at,
+    } = dialog
+    {
+        return crate::selection_menu::show(ctx, *at, selected, std::mem::take(fresh));
+    }
     let mut answer = None;
     // The dialogs whose content changes while they are open keep their width, and so does the
     // one with a sentence long enough to make egui hesitate between two widths.
@@ -477,7 +492,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::WhatsNew => whats_new(ui),
             Dialog::About => about(ui),
             // Shown above, outside the modal of the dialogs.
-            Dialog::HelpMenu { .. } => None,
+            Dialog::HelpMenu { .. } | Dialog::SelectionMenu { .. } => None,
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),

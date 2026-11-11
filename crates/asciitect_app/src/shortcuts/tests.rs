@@ -773,7 +773,7 @@ fn t_chooses_text_in_cells_and_j_big_letters() {
 #[test]
 fn d_chooses_the_gradient() {
     assert_eq!(resolve(Key::D, Modifiers::NONE), Some(Action::Gradient));
-    assert_eq!(resolve(Key::D, Modifiers::COMMAND), None);
+    assert_eq!(resolve(Key::D, Modifiers::COMMAND), Some(Action::Deselect));
     assert_eq!(Action::Gradient.tool(), Some(Tool::Gradient));
     assert_eq!(
         Action::Gradient.tip(),

@@ -538,6 +538,16 @@ impl App {
             Action::Delete => session.delete_selection(),
             Action::SelectAll => session.select_all(),
             Action::Deselect => session.clear_selection(),
+            Action::Reselect => session.reselect(),
+            Action::InvertSelection => session.invert_selection(),
+            Action::FillSelection => session.fill_selection(),
+            // A refusal (past the cell budget) is told by the session, as for a new layer.
+            Action::LayerViaCopy => session.layer_via(false).unwrap_or(()),
+            Action::LayerViaCut => session.layer_via(true).unwrap_or(()),
+            Action::SelectionMenu => {
+                let at = self.selection_menu_point();
+                self.open_selection_menu(at);
+            }
             Action::ZoomIn => editor
                 .view
                 .zoom_centered(crate::view::zoom_in(editor.view.zoom)),
@@ -698,6 +708,39 @@ impl App {
     /// margin (the paste would float out of sight there); else at the corner of the selection's
     /// bounding box, else the top-left corner. A cell of the current layer's drawing: the one
     /// the pointer shows, on a posed layer.
+    /// Where the menu of the selection opens: where a right-click asked for it, else at the
+    /// middle of the selection on the screen, else at the middle of the canvas.
+    fn selection_menu_point(&mut self) -> egui::Pos2 {
+        let editor = &mut self.editor;
+        if let Some(at) = editor.menu_at.take() {
+            return at;
+        }
+        let session = &editor.session;
+        let (cols, rows) = (session.doc().cols(), session.doc().rows());
+        let on_selection = editor.canvas_image.zip(session.selection()).map(|(image, region)| {
+            let bounds = region.bounds();
+            let (x, y) = crate::canvas_overlay::on_screen(session, (bounds.x, bounds.y));
+            crate::view::cells_rect(image, cols, rows, x, y, bounds.w, bounds.h).center()
+        });
+        on_selection
+            .or(editor.canvas_area.map(|area| area.center()))
+            .unwrap_or(egui::Pos2::ZERO)
+    }
+
+    /// Opens the menu of the selection at `at`, or closes it when it is open.
+    fn open_selection_menu(&mut self, at: egui::Pos2) {
+        self.dialog = match self.dialog {
+            Some(Dialog::SelectionMenu { .. }) => None,
+            None => Some(Dialog::SelectionMenu {
+                selected: 0,
+                fresh: true,
+                at,
+            }),
+            // Another dialog keeps the stage.
+            Some(_) => return,
+        };
+    }
+
     fn paste_point(&self) -> (i32, i32) {
         let editor = &self.editor;
         let (cols, rows) = (
