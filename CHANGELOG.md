@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.23 · 2026-11-12
+
+- **New** · The selection grew handles: stretch it, pull a side past the other to mirror it, or turn it from just outside a corner. Characters stay upright, only their places move.
+- **New** · A right-click with the Select tool opens its menu: deselect, reselect, invert, fill, and layer via copy or cut (Ctrl+J, Ctrl+Shift+J), just like your Photoshop fingers expect.
+- **New** · Marching ants! The selection outline walks now, Shift+Alt keeps what two selections share, and the fill stays politely inside the selection.
+- **Fixed** · Switching layer or frame no longer drops your selection: picked the wrong layer? Just switch.
+
 ## 0.1.22 · 2026-11-08
 
 - **New** · Everything works from the keyboard now: arrows move a cell cursor, Enter draws, C then a typed character picks a glyph, and number keys pick colours and Shift+number the backgrounds.
