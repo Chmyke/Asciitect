@@ -81,6 +81,29 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_sine_table_is_frozen() {
+        // WHY checksums and not a second copy of the table: a copy pasted from the table would
+        // follow any edit of it. Captured once from the table (equal to round(1024 sin) on all
+        // 256 entries); weighting by position catches a changed entry and two swapped ones, the
+        // sum of squares a changed magnitude. Never updated: a Wave GIF depends on every entry.
+        let (mut by_position, mut by_square, mut squares) = (0_i64, 0_i64, 0_i64);
+        for p in 0..=255u8 {
+            let (i, v) = (i64::from(p) + 1, i64::from(sine(p)));
+            by_position += i * v;
+            by_square += i * i * v;
+            squares += v * v;
+        }
+        assert_eq!(
+            (by_position, by_square, squares),
+            (-10_679_552, -2_755_324_416, 134_207_748)
+        );
+        // A quarter turn mirrors the next one.
+        for p in 0..=128u8 {
+            assert_eq!(sine(p), sine(128 - p), "phase {p}");
+        }
+    }
+
+    #[test]
     fn scaled_rounds_half_away_from_zero() {
         assert_eq!(
             [
