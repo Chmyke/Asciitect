@@ -161,11 +161,12 @@ pub fn render_region_as(
     shape: CellShape,
     scale: u32,
 ) -> Result<Image, RenderError> {
-    render_region_only(doc, frame, rect, shape, scale, None)
+    render_region_only(doc, frame, rect, shape, scale, None, None)
 }
 
 /// `render_region_as` with the layer `only` alone when it is `Some`, whatever its eye says: the
-/// screen of a layer in solo.
+/// screen of a layer in solo. With `still`, that layer is read without its motion effects nor
+/// its groups' (`Document::placed_still`): the canvas under a gesture, never an export.
 pub fn render_region_only(
     doc: &Document,
     frame: usize,
@@ -173,12 +174,13 @@ pub fn render_region_only(
     shape: CellShape,
     scale: u32,
     only: Option<usize>,
+    still: Option<usize>,
 ) -> Result<Image, RenderError> {
     if frame >= doc.frames().len() {
         return Err(RenderError::NoSuchFrame);
     }
     let strata = doc
-        .strata_rect(frame, rect, only)
+        .strata_rect_still(frame, rect, only, still)
         .ok_or(RenderError::OutsideCanvas)?;
     layered(strata, |grid| {
         render_grid(grid, &doc.font, shape, &doc.palette, scale)

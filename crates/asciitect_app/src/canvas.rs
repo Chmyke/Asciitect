@@ -53,6 +53,9 @@ struct Filled {
     options: TextureOptions,
     /// The layer shown alone, if any: a texture filled for one layer is filled again for another.
     only: Option<usize>,
+    /// The layer shown without its motion effects, if any: the current one while a gesture
+    /// holds it (`Session::holding`). Entering or leaving that state fills the texture again.
+    still: Option<usize>,
 }
 
 /// The current frame as a texture, kept in step with the session.
@@ -166,6 +169,7 @@ impl Surface {
             // A layer in solo is the only one the canvas shows, whatever its eye says. The filter
             // lives here: the drawing, the previews and the exports keep every visible layer.
             only: editor.session.solo(),
+            still: still_layer(&editor.session),
         };
         // A first texture, or a canvas shown at another size, in other cells or with other
         // filters, needs the whole image: the graphics card takes the filters from an upload.
@@ -177,11 +181,25 @@ impl Surface {
         self.shown = Some(filled);
         let frame = editor.session.frame();
         if let Some(span) = self.onion {
-            self.sync_onion(ctx, doc, frame, (filled, span), onion_changes);
+            // The onion skin shows the other frames as they play: never still.
+            let onion = Filled {
+                still: None,
+                ..filled
+            };
+            self.sync_onion(ctx, doc, frame, (onion, span), onion_changes);
         } else {
             self.onion_texture = None;
         }
-        match update_for_only(doc, shape, frame, dirty, shown.step, filled.only) {
+        let update = update_for_only(
+            doc,
+            shape,
+            frame,
+            dirty,
+            shown.step,
+            filled.only,
+            filled.still,
+        );
+        match update {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), options),
                 None => {
@@ -218,6 +236,14 @@ impl Surface {
         }
         Some(shown.size)
     }
+}
+
+/// The layer the canvas shows without its motion effects: the current one, while a gesture holds
+/// it and a motion effect moves it, so that the tools write where the cells are seen. A layer
+/// that does not move costs nothing new.
+fn still_layer(session: &asciitect_core::Session) -> Option<usize> {
+    let layer = session.layer();
+    (session.holding() && session.doc().moves(layer)).then_some(layer)
 }
 
 impl Surface {

@@ -87,11 +87,13 @@ pub fn update_for(
     dirty: Dirty,
     step: u32,
 ) -> Option<Update> {
-    update_for_only(doc, shape, frame, dirty, step, None)
+    update_for_only(doc, shape, frame, dirty, step, None, None)
 }
 
 /// `update_for` with the layer `only` alone when it is `Some`, whatever its eye says: what the
-/// canvas shows of a layer in solo. Only the cells of `dirty` are read, and nothing is copied.
+/// canvas shows of a layer in solo; and layer `still` without its motion effects, as the canvas
+/// shows the current layer under a gesture. Only the cells of `dirty` are read, and nothing is
+/// copied.
 pub fn update_for_only(
     doc: &Document,
     shape: CellShape,
@@ -99,21 +101,22 @@ pub fn update_for_only(
     dirty: Dirty,
     step: u32,
     only: Option<usize>,
+    still: Option<usize>,
 ) -> Option<Update> {
     if step > 1 {
-        return reduced_update(doc, shape, frame, dirty, step, only);
+        return reduced_update(doc, shape, frame, dirty, step, only, still);
     }
     let geometry = CellGeometry::of(&doc.font, shape);
     let patch = |rect: CellRect| {
         Some(Patch {
             x: rect.x * geometry.cell_w,
             y: rect.y * geometry.cell_h,
-            image: render_region_only(doc, frame, rect, shape, 1, only).ok()?,
+            image: render_region_only(doc, frame, rect, shape, 1, only, still).ok()?,
         })
     };
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_region_only(doc, frame, whole(doc), shape, 1, only)
+        Dirty::All => render_region_only(doc, frame, whole(doc), shape, 1, only, still)
             .ok()
             .map(Update::Full),
         Dirty::Cells(rect) => {
@@ -138,10 +141,11 @@ fn reduced_update(
     dirty: Dirty,
     step: u32,
     only: Option<usize>,
+    still: Option<usize>,
 ) -> Option<Update> {
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_reduced_only(doc, frame, whole(doc), shape, step, only)
+        Dirty::All => render_reduced_only(doc, frame, whole(doc), shape, step, only, still)
             .ok()
             .map(|(_, _, image)| Update::Full(image)),
         Dirty::Cells(_) | Dirty::Tiles(_) => {
@@ -149,7 +153,7 @@ fn reduced_update(
                 .regions(doc.cols(), doc.rows())
                 .map(|rect| {
                     let (x, y, image) =
-                        render_reduced_only(doc, frame, rect, shape, step, only).ok()?;
+                        render_reduced_only(doc, frame, rect, shape, step, only, still).ok()?;
                     Some(Patch { x, y, image })
                 })
                 .collect::<Option<Vec<_>>>()?;

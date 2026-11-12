@@ -547,10 +547,22 @@ impl Document {
         rect: CellRect,
         only: Option<usize>,
     ) -> Option<Vec<Stratum>> {
+        self.strata_rect_still(frame, rect, only, None)
+    }
+
+    /// `strata_rect`, layer `still` read without its motion effects nor its groups'
+    /// (`placed_still`): the canvas under a gesture, never an export.
+    pub fn strata_rect_still(
+        &self,
+        frame: usize,
+        rect: CellRect,
+        only: Option<usize>,
+        still: Option<usize>,
+    ) -> Option<Vec<Stratum>> {
         if only.is_some_and(|layer| layer >= self.layers.len()) || !self.holds_rect(frame, rect) {
             return None;
         }
-        let placed = self.placed_only(frame, only);
+        let placed = self.placed_still(frame, only, still);
         let mut strata = Vec::new();
         let mut start = 0;
         // Layers merge when they fade as one: same opacity, same fading group, and nothing inside

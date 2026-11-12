@@ -203,8 +203,8 @@ fn motion_effects_render_the_same_everywhere() {
         );
         // The onion skin and a canvas too large to show whole read the reduced render.
         assert_eq!(
-            render_reduced_only(&doc, frame, whole, doc.cell_shape(), 3, None).unwrap(),
-            render_reduced_only(&flat, frame, whole, doc.cell_shape(), 3, None).unwrap(),
+            render_reduced_only(&doc, frame, whole, doc.cell_shape(), 3, None, None).unwrap(),
+            render_reduced_only(&flat, frame, whole, doc.cell_shape(), 3, None, None).unwrap(),
             "reduced frame {frame}"
         );
         assert!(playback.advance().unwrap());

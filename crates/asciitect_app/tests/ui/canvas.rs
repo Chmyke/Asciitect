@@ -534,3 +534,177 @@ fn onion_and_block_thumbnails_show_effects() {
         asciitect_render::render_thumbnail(&raw, 1, (64, 64)).unwrap()
     );
 }
+
+/// Wave on rows, two cells wide, four rows long, a row of phase a frame: at frame 0, row 1 shows
+/// two cells right, row 3 two cells left, rows 0 and 2 in place.
+fn rows_wave() -> asciitect_core::LiveEffect {
+    use asciitect_core::effects::{Effect, ParamValue, at};
+    let mut wave = asciitect_core::LiveEffect::new(Effect::Wave);
+    for (index, value) in [
+        (at::wave::AMPLITUDE, 2),
+        (at::wave::WAVELENGTH, 4),
+        (at::wave::SPEED, 100),
+    ] {
+        assert!(wave.set(index, None, ParamValue::Number(value)));
+    }
+    wave
+}
+
+/// `doc` with the motion effects of every layer left out, its colour effects kept: how the canvas
+/// shows a layer under a gesture.
+fn without_motion(doc: &Document) -> Document {
+    let mut still = doc.clone();
+    for layer in 0..still.layers().len() {
+        still
+            .layer_mut(layer)
+            .unwrap()
+            .motion
+            .effects
+            .retain(|live| !live.effect.moves());
+    }
+    still
+}
+
+impl Screen {
+    /// Whether the screen holds a texture with exactly the pixels of frame 0 of `doc`.
+    fn shows(&self, doc: &Document) -> bool {
+        let frame = asciitect_render::render_frame(doc, 0, 1).unwrap();
+        let expected = egui::ColorImage::from_rgba_unmultiplied(
+            [frame.width as usize, frame.height as usize],
+            &frame.rgba,
+        );
+        self.0.borrow().values().any(|texture| *texture == expected)
+    }
+}
+
+/// The window on `doc`, its textures kept by a screen.
+fn screen_on(doc: Document) -> (Window, Screen) {
+    let screen = Screen::default();
+    let mut app = asciitect_app::App::new();
+    app.editor = Editor::new(doc);
+    let mut window = egui_kittest::Harness::builder()
+        .with_size(vec2(1240.0, 820.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(60)
+        .renderer(screen.clone())
+        .build_ui_state(|ui, app: &mut asciitect_app::App| app.show(ui), app);
+    window.run();
+    (window, screen)
+}
+
+/// `drawing_under(effects)` with row 2 copied on row 1, which `rows_wave` moves; `effects` hold
+/// it.
+fn waved_drawing(effects: Vec<asciitect_core::LiveEffect>) -> Document {
+    let mut doc = drawing_under(effects);
+    let row = doc.cel(0, 0).unwrap().clone();
+    for x in 0..8 {
+        let cell = row.get(x, 2).unwrap();
+        doc.cel_mut(0, 0).unwrap().set(x, 1, cell);
+    }
+    assert!(doc.moves(0));
+    assert_ne!(
+        asciitect_render::render_frame(&doc, 0, 1).unwrap(),
+        asciitect_render::render_frame(&without_motion(&doc), 0, 1).unwrap(),
+        "the wave moves the drawing"
+    );
+    doc
+}
+
+/// A stroke on row 3 of `waved_drawing(effects)`, its first layer under `effects`: held, the screen shows the
+/// layer still with the stroke under the pointer; released, the layer moves again and the
+/// stroke is in the drawing where it was drawn.
+fn stroke_under(effects: Vec<asciitect_core::LiveEffect>) {
+    let doc = waved_drawing(effects);
+    let (mut window, screen) = screen_on(doc);
+    assert!(screen.shows(window.state().editor.session.doc()), "moved");
+    let (from, to) = (cell_center(&window, 10, 3), cell_center(&window, 12, 3));
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
+    );
+    assert!(window.state().editor.session.holding());
+    let held = window.state().editor.session.doc().clone();
+    for x in 10..=12 {
+        assert!(
+            held.cel(0, 0).unwrap().get(x, 3).unwrap().ink.is_some(),
+            "cell {x}, 3"
+        );
+    }
+    assert!(
+        screen.shows(&without_motion(&held)),
+        "the layer still, the stroke under the pointer"
+    );
+    assert!(!screen.shows(&held), "not the moved layer");
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert!(!window.state().editor.session.holding());
+    let doc = window.state().editor.session.doc().clone();
+    for x in 10..=12 {
+        assert_eq!(
+            char_at(&window, x, 3),
+            Some('#'),
+            "cell {x}, 3 of the drawing"
+        );
+    }
+    assert!(screen.shows(&doc), "released: the layer moves again");
+    assert!(!screen.shows(&without_motion(&doc)), "nothing still sticks");
+}
+
+#[test]
+fn while_a_stroke_is_held_the_layer_shows_without_its_motion_effects() {
+    stroke_under(vec![rows_wave()]);
+}
+
+#[test]
+fn colour_effects_stay_visible_during_a_stroke() {
+    let doc = drawing_under(vec![red_to_green(), rows_wave()]);
+    let mut raw = doc.clone();
+    raw.layer_mut(0).unwrap().motion.effects.clear();
+    assert_ne!(
+        asciitect_render::render_frame(&without_motion(&doc), 0, 1).unwrap(),
+        asciitect_render::render_frame(&raw, 0, 1).unwrap(),
+        "the colour effect shows on the still layer"
+    );
+    // `stroke_under` compares the screen with the layer through its colour effects.
+    stroke_under(vec![red_to_green(), rows_wave()]);
+}
+
+#[test]
+fn a_floating_selection_is_placed_where_it_is_seen() {
+    let doc = waved_drawing(vec![rows_wave()]);
+    let (mut window, screen) = screen_on(doc);
+    {
+        let session = &mut window.state_mut().editor.session;
+        // A `#` of row 2, which the wave leaves in place, pasted over row 3, which it moves.
+        session.select_region(asciitect_core::Region::rect(0, 2, 1, 1).unwrap());
+        session.copy();
+        session.paste(10, 3);
+        assert!(session.has_floating_selection());
+        assert!(session.holding());
+    }
+    window.run();
+    let session = &window.state().editor.session;
+    assert!(
+        session.selection_preview_at(10, 3).is_some(),
+        "the floating cell is drawn on the cell it was pasted on"
+    );
+    assert!(
+        screen.shows(&without_motion(session.doc())),
+        "under it, the layer shows where the paste will write"
+    );
+    window.state_mut().editor.session.commit_floating();
+    window.run();
+    assert!(!window.state().editor.session.holding());
+    assert_eq!(
+        char_at(&window, 10, 3),
+        Some('#'),
+        "written where it was seen"
+    );
+    assert!(
+        screen.shows(window.state().editor.session.doc()),
+        "placed: the layer moves again"
+    );
+}

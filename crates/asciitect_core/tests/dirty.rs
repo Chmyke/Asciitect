@@ -347,3 +347,84 @@ fn glyph_edits_around_a_resize_redraw_the_cells_of_their_own_time() {
     s.redo();
     assert_eq!(s.take_dirty(), after, "the second stroke, redone");
 }
+
+/// A session on an 8 by 4 drawing whose only layer goes through `effects`, the pencil drawing
+/// `#`, everything already seen by the canvas.
+fn under(effects: Vec<asciitect_core::LiveEffect>) -> asciitect_core::Session {
+    use asciitect_core::{Document, Font, GlyphId, Session, Tool};
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut doc = Document::new(8, 4, font).unwrap();
+    doc.layer_mut(0).unwrap().motion.effects = effects;
+    let mut s = Session::new(doc);
+    s.set_tool(Tool::Pencil);
+    s.brush.glyph = Some(GlyphId(1));
+    s.take_dirty();
+    s
+}
+
+fn effect(effect: asciitect_core::effects::Effect) -> asciitect_core::LiveEffect {
+    asciitect_core::LiveEffect::new(effect)
+}
+
+#[test]
+fn an_edit_under_a_motion_effect_dirties_the_whole_canvas() {
+    use asciitect_core::effects::Effect;
+    for moving in [
+        Effect::Wave,
+        Effect::Jitter,
+        Effect::Scatter,
+        Effect::Trails,
+    ] {
+        let mut s = under(vec![effect(Effect::Hue), effect(moving)]);
+        assert!(s.doc().moves(0), "{moving:?}");
+        s.pointer_down(1, 1);
+        s.pointer_up(1, 1);
+        assert_eq!(
+            s.take_dirty(),
+            Dirty::All,
+            "{moving:?}: the cell shows elsewhere"
+        );
+        s.undo();
+        assert_eq!(s.take_dirty(), Dirty::All, "{moving:?}: undone");
+        s.redo();
+        assert_eq!(s.take_dirty(), Dirty::All, "{moving:?}: redone");
+    }
+}
+
+#[test]
+fn an_edit_without_a_motion_effect_dirties_only_its_cells() {
+    use asciitect_core::effects::Effect;
+    let mut off = effect(Effect::Wave);
+    off.on = false;
+    for (effects, what) in [
+        (Vec::new(), "no effect"),
+        (vec![effect(Effect::Hue)], "a colour effect"),
+        (vec![off], "a motion effect switched off"),
+    ] {
+        let mut s = under(effects);
+        assert!(!s.doc().moves(0), "{what}");
+        s.pointer_down(1, 1);
+        s.pointer_up(1, 1);
+        assert_eq!(s.take_dirty(), cell(1, 1), "{what}");
+        s.undo();
+        assert_eq!(s.take_dirty(), cell(1, 1), "{what}: undone");
+    }
+}
+
+#[test]
+fn a_glyph_edit_under_a_motion_effect_redraws_everything() {
+    use asciitect_core::GlyphId;
+    use asciitect_core::effects::Effect;
+    let mut s = under(vec![effect(Effect::Scatter)]);
+    s.pointer_down(1, 1);
+    s.pointer_up(1, 1);
+    s.take_dirty();
+    assert!(s.begin_glyph_stroke(GlyphId(1), 0, 0, false));
+    s.finish_glyph_stroke();
+    assert_eq!(
+        s.take_dirty(),
+        Dirty::All,
+        "the glyph shows where the cells moved"
+    );
+}

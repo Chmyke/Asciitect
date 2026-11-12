@@ -240,3 +240,73 @@ fn painting_a_moving_drawing_mends_the_ghost_of_the_other_frames_of_its_block() 
     assert!(fresh.rgba[7] > 0, "frame 1 shows the stroke one cell right");
     assert_eq!(shown.rgba, fresh.rgba, "the ghost of frame 1 is mended");
 }
+
+#[test]
+fn an_edit_under_trails_refreshes_the_thumbnails_of_the_next_frames() {
+    use asciitect_app::animation::onion_region;
+    use asciitect_core::effects::{Effect, ParamValue, at};
+    use asciitect_core::{CellChange, LiveEffect, Op, apply};
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut doc = Document::new(8, 4, font).unwrap();
+    for _ in 1..4 {
+        doc.add_frame(100);
+    }
+    // Trails as long as they go, then a wave that leaves row 2 in place at frame 0 and moves it
+    // two cells right at frame 1: what frame 0 holds is left behind in the next frames, and the
+    // wave shows it there elsewhere than the cell drawn.
+    let mut wave = LiveEffect::new(Effect::Wave);
+    for (index, value) in [
+        (at::wave::AMPLITUDE, 2),
+        (at::wave::WAVELENGTH, 4),
+        (at::wave::SPEED, 100),
+    ] {
+        assert!(wave.set(index, None, ParamValue::Number(value)));
+    }
+    let mut trails = LiveEffect::new(Effect::Trails);
+    assert!(trails.set(at::trails::LENGTH, None, ParamValue::Number(8)));
+    // Solid: every cell of the trail shows.
+    assert!(trails.set(at::trails::FADE, None, ParamValue::Choice(0)));
+    doc.layer_mut(0).unwrap().motion.effects = vec![trails, wave];
+    let span = OnionSpan {
+        before: 0,
+        after: 3,
+    };
+    let ghost = |doc: &Document| onion_image(doc, 0, CellShape::Native, 1, span, None).unwrap();
+    let mut shown = ghost(&doc);
+    let stroke = Op::SetCells {
+        layer: 0,
+        frame: 0,
+        changes: vec![CellChange {
+            x: 1,
+            y: 2,
+            cell: Cell {
+                ink: Some(Ink {
+                    glyph: GlyphId(1),
+                    fg: ColorId(1),
+                }),
+                bg: None,
+            },
+        }],
+    };
+    let dirty = apply(&mut doc, &stroke).unwrap().dirty;
+    // What the canvas does: mend the regions the edit names, and those alone.
+    for rect in dirty.regions(doc.cols(), doc.rows()) {
+        let (x, y, part) = onion_region(&doc, 0, rect, CellShape::Native, 1, span, None).unwrap();
+        for row in 0..part.height as usize {
+            let from = row * part.width as usize * 4;
+            let to = ((y as usize + row) * shown.width as usize + x as usize) * 4;
+            shown.rgba[to..to + part.width as usize * 4]
+                .copy_from_slice(&part.rgba[from..from + part.width as usize * 4]);
+        }
+    }
+    let fresh = ghost(&doc);
+    assert!(
+        fresh.rgba.chunks(4).any(|pixel| pixel[3] != 0),
+        "the next frames show the trail of the stroke"
+    );
+    assert_eq!(
+        shown.rgba, fresh.rgba,
+        "the ghosts of the next frames are mended"
+    );
+}

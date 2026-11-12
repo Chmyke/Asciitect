@@ -235,7 +235,10 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 .chain(doc.ancestors(layer))
                 .any(|l| doc.layers()[l].motion.pose_animated());
             let elsewhere = animated && doc.block(layer, frame).is_some_and(|block| block.len > 1);
-            let offset = (posing.is_translation() && !elsewhere).then_some(posing.offset());
+            // A motion effect shows the cells elsewhere, and Trails in the next frames too.
+            let moved = doc.moves(layer);
+            let offset =
+                (posing.is_translation() && !elsewhere && !moved).then_some(posing.offset());
             let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));
             let grid = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
             let mut dirty = Dirty::None;
@@ -511,15 +514,14 @@ fn palette_dirty(doc: &Document, changed: bool) -> Dirty {
 /// Every reference can affect rendering, including other frames and occluded layers.
 /// Scans every cell of every frame: price it once and carry it in `Op::SetGlyphPixels`.
 /// A glyph a live effect names (Replace glyph, source or target, constant or key) can show in
-/// cells that hold another: then everything.
+/// cells that hold another: then everything. So can a layer a motion effect moves.
 pub(crate) fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
-    let named = doc.layers().iter().any(|layer| {
-        layer
-            .motion
-            .effects
-            .iter()
-            .any(|live| live.on && live.glyphs().any(|glyph| glyph == id))
-    });
+    let named =
+        doc.layers().iter().any(|layer| {
+            layer.motion.effects.iter().any(|live| {
+                live.on && (live.effect.moves() || live.glyphs().any(|glyph| glyph == id))
+            })
+        });
     if named {
         return Dirty::All;
     }

@@ -19,10 +19,11 @@ pub fn render_reduced(
     shape: CellShape,
     step: u32,
 ) -> Result<(u32, u32, Image), RenderError> {
-    render_reduced_only(doc, frame, rect, shape, step, None)
+    render_reduced_only(doc, frame, rect, shape, step, None, None)
 }
 
-/// `render_reduced` with the layer `only` alone when it is `Some`, whatever its eye says.
+/// `render_reduced` with the layer `only` alone when it is `Some`, whatever its eye says, and
+/// layer `still` without its motion effects (`render_region_only`).
 pub fn render_reduced_only(
     doc: &Document,
     frame: usize,
@@ -30,6 +31,7 @@ pub fn render_reduced_only(
     shape: CellShape,
     step: u32,
     only: Option<usize>,
+    still: Option<usize>,
 ) -> Result<(u32, u32, Image), RenderError> {
     if step == 0 {
         return Err(RenderError::BadScale);
@@ -38,7 +40,7 @@ pub fn render_reduced_only(
     let (cw, ch) = (geometry.cell_w, geometry.cell_h);
     if step == 1 {
         // The same pixels, by the renderer that paints each glyph row once.
-        let image = crate::render_region_only(doc, frame, rect, shape, 1, only)?;
+        let image = crate::render_region_only(doc, frame, rect, shape, 1, only, still)?;
         return Ok((rect.x * cw, rect.y * ch, image));
     }
     if frame >= doc.frames().len() {
@@ -66,7 +68,7 @@ pub fn render_reduced_only(
         h: (bottom.saturating_sub(1) / ch + 1).saturating_sub(first_y),
     };
     let strata = doc
-        .strata_rect(frame, cells, only)
+        .strata_rect_still(frame, cells, only, still)
         .ok_or(RenderError::OutsideCanvas)?;
     let (width, height) = (x1 - x0, y1 - y0);
     if u64::from(width) * u64::from(height) > MAX_PIXELS {

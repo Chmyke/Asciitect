@@ -71,7 +71,7 @@ pub fn onion_region(
     span: OnionSpan,
     only: Option<usize>,
 ) -> Option<(u32, u32, Image)> {
-    let (x, y, current) = render_reduced_only(doc, frame, rect, shape, step, only).ok()?;
+    let (x, y, current) = render_reduced_only(doc, frame, rect, shape, step, only, None).ok()?;
     let mut overlay = Image {
         width: current.width,
         height: current.height,
@@ -91,7 +91,8 @@ pub fn onion_region(
                 continue;
             };
             let tint = [r, g, b, alpha];
-            let (_, _, neighbor) = render_reduced_only(doc, index, rect, shape, step, only).ok()?;
+            let (_, _, neighbor) =
+                render_reduced_only(doc, index, rect, shape, step, only, None).ok()?;
             for ((out, pixel), now) in overlay
                 .rgba
                 .as_chunks_mut::<4>()
