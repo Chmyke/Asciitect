@@ -1,7 +1,7 @@
 //! Apply (R5b): a live effect written into the cells of its layer, or of every layer of its
 //! group, frame by frame, then taken off the stack, in one step, the look unchanged.
 
-use asciitect_core::effects::{Effect, ParamValue};
+use asciitect_core::effects::{Effect, ParamValue, at};
 use asciitect_core::{
     Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Group, Ink, Layer,
     LiveEffect, Mirror, Palette, Refused, Rgb, Session,
@@ -25,16 +25,17 @@ fn palette() -> Palette {
     )
 }
 
-/// A 4 x 2 grid with glyphs of every colour of `shift` on.
-fn grid(shift: u32) -> Grid {
-    let mut grid = Grid::new(4, 2);
-    for i in 0..8 {
+/// A `cols` x `rows` grid with glyphs of every colour of `shift` on; a wide grid keeps one cell
+/// in three empty, for Trails to show in.
+fn grid_sized(cols: u32, rows: u32, shift: u32) -> Grid {
+    let mut grid = Grid::new(cols, rows);
+    for i in (0..cols * rows).filter(|i| cols <= 4 || (i + shift / 3) % 3 != 1) {
         let ink = Some(Ink {
             glyph: if i % 3 == 0 { AT } else { HASH },
             fg: ColorId((i + shift) % 12),
         });
         let bg = (i % 2 == 0).then_some(ColorId((i * 5 + shift) % 12));
-        grid.set((i % 4) as i32, (i / 4) as i32, Cell { ink, bg });
+        grid.set((i % cols) as i32, (i / cols) as i32, Cell { ink, bg });
     }
     grid
 }
@@ -42,6 +43,15 @@ fn grid(shift: u32) -> Grid {
 /// A drawing of `frames` frames whose layers each show their `blocks` (lengths, covering every
 /// frame), from bottom to top, each block its own drawing.
 fn drawing(frames: usize, layers: Vec<(Layer, Vec<usize>)>) -> Document {
+    drawing_sized(4, 2, frames, layers)
+}
+
+fn drawing_sized(
+    cols: u32,
+    rows: u32,
+    frames: usize,
+    layers: Vec<(Layer, Vec<usize>)>,
+) -> Document {
     let count = layers.len();
     let mut cels = Vec::new();
     let mut slots = vec![0u32; frames * count];
@@ -50,7 +60,7 @@ fn drawing(frames: usize, layers: Vec<(Layer, Vec<usize>)>) -> Document {
         let mut frame = 0;
         for &len in blocks {
             let index = cels.len() as u32;
-            cels.push(grid(index * 3 + l as u32));
+            cels.push(grid_sized(cols, rows, index * 3 + l as u32));
             for f in frame..frame + len {
                 slots[f * count + l] = index;
             }
@@ -58,8 +68,8 @@ fn drawing(frames: usize, layers: Vec<(Layer, Vec<usize>)>) -> Document {
         }
     }
     Document::from_parts(DocumentParts {
-        cols: 4,
-        rows: 2,
+        cols,
+        rows,
         palette: palette(),
         font: font(),
         cell_shape: CellShape::Native,
@@ -280,4 +290,237 @@ fn a_locked_layer_in_the_group_refuses() {
     assert_eq!(s.apply_effect(0), Err(Refused::ApplyLayerLocked));
     assert_eq!(*s.doc(), doc);
     assert!(!s.can_undo());
+}
+
+// ---- Motion effects (R5c) ----
+
+fn number(effect: Effect, values: &[(usize, i32)]) -> LiveEffect {
+    let mut live = LiveEffect::new(effect);
+    for &(index, value) in values {
+        assert!(live.set(index, None, ParamValue::Number(value)), "{index}");
+    }
+    live
+}
+
+fn wave() -> LiveEffect {
+    number(
+        Effect::Wave,
+        &[
+            (at::wave::AMPLITUDE, 2),
+            (at::wave::WAVELENGTH, 4),
+            (at::wave::SPEED, 100),
+        ],
+    )
+}
+
+fn wave_still() -> LiveEffect {
+    number(
+        Effect::Wave,
+        &[
+            (at::wave::AMPLITUDE, 0),
+            (at::wave::WAVELENGTH, 4),
+            (at::wave::SPEED, 100),
+        ],
+    )
+}
+
+fn jitter(hold: i32) -> LiveEffect {
+    let mut live = number(
+        Effect::Jitter,
+        &[(at::jitter::AMOUNT, 3), (at::jitter::HOLD, hold)],
+    );
+    assert!(live.set(at::jitter::UNIT, None, ParamValue::Choice(2)));
+    live
+}
+
+/// Scatter whose Amount is keyed from 0 at frame 0 to 100 at frame `last`.
+fn scatter_keyed(last: usize) -> LiveEffect {
+    let mut live = number(Effect::Scatter, &[(at::scatter::DISTANCE, 4)]);
+    assert!(live.set(at::scatter::AMOUNT, Some(0), ParamValue::Number(0)));
+    assert!(live.set(at::scatter::AMOUNT, Some(last), ParamValue::Number(100)));
+    live
+}
+
+fn scatter_fixed() -> LiveEffect {
+    number(
+        Effect::Scatter,
+        &[(at::scatter::AMOUNT, 80), (at::scatter::DISTANCE, 4)],
+    )
+}
+
+fn trails(length: i32) -> LiveEffect {
+    let mut live = number(Effect::Trails, &[(at::trails::LENGTH, length)]);
+    assert!(live.set(at::trails::FADE, None, ParamValue::Choice(0)));
+    live
+}
+
+fn big(frames: usize, layers: Vec<(Layer, Vec<usize>)>) -> Document {
+    drawing_sized(12, 6, frames, layers)
+}
+
+/// The four motion effects, the keys of the one that has them held to a drawing of `frames`.
+fn motion_effects(frames: usize) -> Vec<(&'static str, LiveEffect)> {
+    vec![
+        ("wave", wave()),
+        ("jitter", jitter(1)),
+        ("scatter", scatter_keyed(frames - 1)),
+        ("trails", trails(3)),
+    ]
+}
+
+/// The drawings of `layer` on every frame.
+fn cels_of(doc: &Document, layer: usize) -> Vec<Option<Grid>> {
+    (0..doc.frames().len())
+        .map(|f| doc.cel(layer, f).cloned())
+        .collect()
+}
+
+#[test]
+fn applying_each_motion_effect_keeps_every_frame_as_it_looked() {
+    for (name, effect) in motion_effects(6) {
+        let doc = big(6, vec![(layer(vec![effect]), vec![2, 1, 1, 1, 1])]);
+        let before = looks(&doc);
+        let mut s = Session::new(doc.clone());
+        assert_eq!(s.apply_effect_refusal(0), None, "{name}");
+        s.apply_effect(0).unwrap();
+        assert_eq!(looks(s.doc()), before, "{name}");
+        assert!(s.doc().layers()[0].motion.effects.is_empty(), "{name}");
+        s.doc().validate().unwrap();
+        assert_ne!(
+            cels_of(s.doc(), 0),
+            cels_of(&doc, 0),
+            "{name}: cells written"
+        );
+        s.undo();
+        assert_eq!(*s.doc(), doc, "{name}");
+        assert!(!s.can_undo(), "{name}: one step");
+    }
+}
+
+#[test]
+fn applying_on_a_group_writes_each_layer_of_the_group() {
+    for (name, effect) in motion_effects(4) {
+        let doc = big(
+            4,
+            vec![
+                (deep(1, Vec::new()), vec![1, 1, 1, 1]),
+                (deep(1, Vec::new()), vec![2, 2]),
+                (group(0, vec![effect.clone()]), vec![4]),
+            ],
+        );
+        let before = looks(&doc);
+        let mut s = Session::new(doc.clone());
+        s.set_layer(2);
+        assert_eq!(s.apply_effect_refusal(0), None, "{name}");
+        s.apply_effect(0).unwrap();
+        assert_eq!(looks(s.doc()), before, "{name}");
+        assert!(s.doc().layers()[2].motion.effects.is_empty(), "{name}");
+        for l in [0, 1] {
+            assert_ne!(
+                cels_of(s.doc(), l),
+                cels_of(&doc, l),
+                "{name}: layer {l} written"
+            );
+        }
+        s.undo();
+        assert_eq!(*s.doc(), doc, "{name}");
+    }
+}
+
+#[test]
+fn a_block_is_cut_only_where_the_result_changes() {
+    // Jitter held 4 frames: a block of 8 frames gives two runs of 4.
+    let doc = big(8, vec![(layer(vec![jitter(4)]), vec![8])]);
+    let before = looks(&doc);
+    let mut s = Session::new(doc);
+    s.apply_effect(0).unwrap();
+    assert_eq!(blocks(s.doc(), 0), [4, 4]);
+    assert_eq!(looks(s.doc()), before);
+    // Scatter at a fixed Amount shows the same grid on every frame: the block stays whole.
+    let doc = big(8, vec![(layer(vec![scatter_fixed()]), vec![8])]);
+    let before = looks(&doc);
+    let mut s = Session::new(doc.clone());
+    s.apply_effect(0).unwrap();
+    assert_eq!(blocks(s.doc(), 0), [8]);
+    assert_ne!(s.doc().cel(0, 0), doc.cel(0, 0));
+    assert_eq!(looks(s.doc()), before);
+}
+
+#[test]
+fn a_motion_that_moves_nothing_writes_nothing() {
+    let doc = big(4, vec![(layer(vec![wave_still()]), vec![4])]);
+    let mut s = Session::new(doc.clone());
+    s.apply_effect(0).unwrap();
+    assert_eq!(cels_of(s.doc(), 0), cels_of(&doc, 0));
+    assert!(s.doc().layers()[0].motion.effects.is_empty());
+}
+
+#[test]
+fn a_cell_gone_from_the_grid_is_gone_after_apply_and_back_after_undo() {
+    // A scatter far enough to throw cells out of the 12 x 6 grid.
+    let far = number(
+        Effect::Scatter,
+        &[(at::scatter::AMOUNT, 100), (at::scatter::DISTANCE, 40)],
+    );
+    let doc = big(3, vec![(layer(vec![far]), vec![3])]);
+    let before = looks(&doc);
+    let count = |g: &Grid| g.cells().iter().filter(|c| c.ink.is_some()).count();
+    let drawn = count(doc.cel(0, 0).unwrap());
+    let mut s = Session::new(doc.clone());
+    s.apply_effect(0).unwrap();
+    let kept = count(s.doc().cel(0, 0).unwrap());
+    assert!(kept < drawn, "{kept} of {drawn}: some cells left the grid");
+    assert_eq!(looks(s.doc()), before);
+    s.undo();
+    assert_eq!(count(s.doc().cel(0, 0).unwrap()), drawn);
+}
+
+#[test]
+fn undo_and_redo_of_an_apply_leave_no_stale_render() {
+    for (name, effect) in motion_effects(6) {
+        let doc = big(6, vec![(layer(vec![effect]), vec![3, 3])]);
+        let before = looks(&doc);
+        let mut s = Session::new(doc);
+        s.apply_effect(0).unwrap();
+        let after = looks(s.doc());
+        assert_eq!(after, before, "{name}");
+        s.undo();
+        assert_eq!(looks(s.doc()), before, "{name}: after undo");
+        s.redo();
+        assert_eq!(looks(s.doc()), after, "{name}: after redo");
+        assert!(s.doc().layers()[0].motion.effects.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn the_refusals_of_r5b_hold_for_motion_effects() {
+    let mut off = wave();
+    off.on = false;
+    let s = Session::new(big(2, vec![(layer(vec![off]), vec![2])]));
+    assert_eq!(s.apply_effect_refusal(0), Some(Refused::ApplyEffectOff));
+
+    let s = Session::new(big(2, vec![(layer(vec![wave(), jitter(1)]), vec![2])]));
+    assert_eq!(
+        s.apply_effect_refusal(1),
+        Some(Refused::ApplyEffectNotFirst)
+    );
+
+    let mut locked = layer(vec![wave()]);
+    locked.locked = true;
+    let s = Session::new(big(2, vec![(locked, vec![2])]));
+    assert_eq!(s.apply_effect_refusal(0), Some(Refused::ApplyLayerLocked));
+
+    let doc = big(
+        2,
+        vec![
+            (deep(1, vec![jitter(1)]), vec![2]),
+            (group(0, vec![wave()]), vec![2]),
+        ],
+    );
+    let mut s = Session::new(doc);
+    s.set_layer(1);
+    assert_eq!(
+        s.apply_effect_refusal(0),
+        Some(Refused::ApplyGroupHasEffects)
+    );
 }

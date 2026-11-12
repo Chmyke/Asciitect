@@ -10,7 +10,7 @@
 //! nothing inside has an effect on, which would come before it.
 
 use super::Session;
-use crate::effects::{Effect, ParamValue, Settings, prepare};
+use crate::effects::{Effect, ParamValue, Settings, prepare, shown};
 use crate::history::Spot;
 use crate::{
     Ease, Grid, Key, LiveEffect, MAX_EFFECTS, Motion, Op, Property, Refused, Run, TimelineEdit,
@@ -277,7 +277,8 @@ impl Session {
     }
 
     /// The edits that write `live` into the blocks of `layer`: for each block it changes, the
-    /// block's frames gathered into runs of the same drawing once written.
+    /// block's frames gathered into runs of the same drawing once written. A motion effect gives
+    /// each frame the grid the stack shows there, all of the layer's frames read as they are now.
     fn applied_runs(&self, layer: usize, live: &LiveEffect) -> Vec<TimelineEdit> {
         // The font the screen reads the effects with; no trial is open (`apply_effect_refusal`).
         let (palette, font) = (&self.doc.palette, &self.doc.font);
@@ -289,6 +290,7 @@ impl Session {
             let cells = grid.cells().iter().map(|&cell| prepared.apply(cell));
             Grid::from_cells(grid.cols(), grid.rows(), cells.collect())
         };
+        let moving = live.effect.moves();
         let mut edits = Vec::new();
         let mut frame = 0;
         while let (Some(block), Some(grid)) =
@@ -298,6 +300,18 @@ impl Session {
             let mut runs: Vec<Run> = Vec::new();
             let mut last: Option<Settings> = None;
             for f in block.start..=block.end() {
+                if moving {
+                    // The grid the stack shows at `f`, over the drawings as they are before
+                    // Apply; a new run only where it differs from the frame before.
+                    let cel_at = |at: usize| self.doc.cel(layer, at);
+                    let made =
+                        shown(&[live], f, &cel_at, palette, font).unwrap_or_else(|| grid.clone());
+                    match runs.last_mut() {
+                        Some(run) if run.grid == made => run.len += 1,
+                        _ => runs.push(Run { len: 1, grid: made }),
+                    }
+                    continue;
+                }
                 let settings = live.settings_at(f);
                 match runs.last_mut() {
                     Some(run) if last.as_ref() == Some(&settings) => run.len += 1,
