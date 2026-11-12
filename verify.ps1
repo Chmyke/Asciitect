@@ -3,7 +3,8 @@
 # With -Linux, also builds the two Linux archives (x86-64 and ARM64), cross-builds the workspace
 # tests for Linux ARM64, runs them on the Raspberry Pi over SSH and installs and uninstalls both
 # archives there (scripts/check-linux.ps1; needs Zig, cargo-zigbuild and the Pi).
-# With -Installer, also builds the release program and its installer, and tests it for real;
+# With -Installer, also builds the release program and its installer, and tests it for real (and
+# times the canvas in a release build, crates/asciitect_app/tests/canvas_timing.rs);
 # -Installer implies -Linux, since the program that gets approved must also pass on Linux.
 param([switch]$Installer, [switch]$Linux)
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,10 @@ try {
         $passed = Join-Path $reports 'installer-passed.txt'
         if (Test-Path -LiteralPath $passed) { Remove-Item -LiteralPath $passed -Force }
         cargo build --release --locked -p asciitect_app
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        # What the canvas pays on the motion reference, timed in a release build only (some three
+        # minutes of building after a change, hence here rather than on every run).
+        cargo test --release --locked -p asciitect_app --test canvas_timing
         if ($LASTEXITCODE -ne 0) { exit 1 }
         & (Join-Path $PSScriptRoot 'scripts/check-no-test-hooks.ps1') -Path (Join-Path $PSScriptRoot 'target/release/asciitect.exe')
         [void](New-Item -ItemType Directory -Force $reports)

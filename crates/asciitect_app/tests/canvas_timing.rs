@@ -5,7 +5,8 @@
 //! layer above the moving ones. Each goes through `canvas::Surface::sync`, as the program does
 //! in a frame where the drawing changed, the upload to the graphics card aside. Timed in release
 //! builds only; run it with
-//! `cargo test --release -p asciitect_app --test canvas_timing -- --nocapture`.
+//! `cargo test --release -p asciitect_app --test canvas_timing -- --nocapture`;
+//! `verify.ps1 -Installer` runs them.
 //! The budget of each is 40 ms in Edge (a frame of 25 per second); natively the thresholds sit
 //! well under it, the web build being some two to three times slower.
 
