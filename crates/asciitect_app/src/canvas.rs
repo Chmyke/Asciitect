@@ -1,7 +1,7 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
 use asciitect_core::effects::MotionCache;
-use asciitect_core::{Button, Combine, Dirty, Font, LayerHandle, Palette, ViewId};
+use asciitect_core::{Button, Combine, Dirty, Font, LayerHandle, Palette, Tool, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions,
@@ -371,12 +371,16 @@ pub fn show(
     }
     if editable && !panning && !under_bar {
         // The Reference tool takes the left button over the reference; the cells get the rest.
-        if !crate::reference::gestures(ui, &response, editor, image) {
+        // The handles of a transformation take the left button over them, then the reference.
+        if !crate::transform_handles::gestures(ui, &response, editor, image)
+            && !crate::reference::gestures(ui, &response, editor, image)
+        {
             gestures(ui, &response, editor, image);
         }
     } else {
         // A drag of the reference lasts only while the canvas follows it.
         crate::reference::let_go(ui, editor);
+        editor.transform_drag = None;
     }
     if editable {
         hovered_handle = resize::handles(ui, editor, area, image);
@@ -395,7 +399,10 @@ pub fn show(
             CursorIcon::Grabbing
         } else {
             editable
-                .then(|| crate::reference::cursor(ui, editor, image))
+                .then(|| {
+                    crate::transform_handles::cursor(ui, editor, image)
+                        .or_else(|| crate::reference::cursor(ui, editor, image))
+                })
                 .flatten()
                 .unwrap_or(CursorIcon::Crosshair)
         };
@@ -404,6 +411,7 @@ pub fn show(
     let painter = ui.painter_at(area);
     paint(ui, &painter, area, image, editor, surface);
     if editable {
+        crate::transform_handles::paint(ui, &painter, editor, image);
         crate::reference::paint_handles(&painter, editor, image);
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
         mirror_axis::paint(&painter, editor, area, image, hovered_axis);
@@ -573,10 +581,12 @@ fn egui_button(button: Button) -> PointerButton {
     }
 }
 
-/// How a Select gesture meets the selection when `modifiers` are held: Alt removes, with or
-/// without Shift; Shift alone adds; nothing replaces.
+/// How a Select gesture meets the selection when `modifiers` are held, as in Photoshop: Shift
+/// adds, Alt removes, both keep what the two share; nothing replaces.
 fn combine(modifiers: Modifiers) -> Combine {
-    if modifiers.alt {
+    if modifiers.alt && modifiers.shift {
+        Combine::Intersect
+    } else if modifiers.alt {
         Combine::Remove
     } else if modifiers.shift {
         Combine::Add
@@ -643,6 +653,17 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
         let pressed = egui_button(button);
         // egui restarts its drag at any press while a button is held, and `drag_started_by`
         // only asks that `pressed` be down: only a press of this very button starts its gesture.
+        // With the Select tool, the right button opens the menu of the selection, as in
+        // Photoshop: the Select tool has no right-click tool of its own.
+        if button == Button::Right
+            && session.tool == Tool::Select
+            && session.gesture_button().is_none()
+            && response.hovered()
+            && pointer.button_pressed(pressed)
+        {
+            editor.menu_at = Some(pos);
+            return;
+        }
         if response.drag_started_by(pressed) && pointer.button_pressed(pressed) {
             session.pointer_down_by(button, x, y);
         } else if response.hovered()
@@ -1341,7 +1362,10 @@ mod tests {
         assert_eq!(combine(Modifiers::NONE), Combine::Replace);
         assert_eq!(combine(Modifiers::SHIFT), Combine::Add);
         assert_eq!(combine(Modifiers::ALT), Combine::Remove);
-        assert_eq!(combine(Modifiers::SHIFT | Modifiers::ALT), Combine::Remove);
+        assert_eq!(
+            combine(Modifiers::SHIFT | Modifiers::ALT),
+            Combine::Intersect
+        );
         // Ctrl says nothing of the selection.
         assert_eq!(combine(Modifiers::COMMAND), Combine::Replace);
     }

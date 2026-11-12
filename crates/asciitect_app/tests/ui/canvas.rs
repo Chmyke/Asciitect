@@ -820,3 +820,35 @@ fn undo_during_a_stroke_brings_the_motion_back() {
     send(&mut window, [button(to, PointerButton::Primary, false)]);
     assert_still(&window, &screen, false, "released");
 }
+
+#[test]
+fn a_transformed_selection_shows_its_moving_layer_still_until_it_is_placed() {
+    use asciitect_app::shortcuts::Action;
+    use asciitect_app::transform_handles::{Frame, Grip};
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    assert_still(&window, &screen, false, "before");
+    // Row 1, which the wave moves, selected from cell 0 to cell 3.
+    window.state_mut().perform(Action::Select);
+    window.run();
+    drag(&mut window, &[(0, 1), (3, 1)]);
+    assert_still(&window, &screen, false, "selected");
+    let frame = {
+        let editor = &window.state().editor;
+        Frame::of(
+            editor.session.transform_frame().unwrap(),
+            &editor.session,
+            editor.canvas_image.unwrap(),
+        )
+    };
+    let handle = frame.handle(1, 0);
+    assert_eq!(frame.grip_at(handle), Some(Grip::Scale(1, 0)));
+    // The right side pulled two cells further: the cells float, stretched.
+    let to = handle + vec2(2.0 * frame.cell.x, 0.0);
+    drag_points(&mut window, &[handle, handle.lerp(to, 0.5), to]);
+    assert!(window.state().editor.session.is_transforming());
+    assert_still(&window, &screen, true, "transforming");
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(!window.state().editor.session.has_floating_selection());
+    assert_still(&window, &screen, false, "placed");
+}

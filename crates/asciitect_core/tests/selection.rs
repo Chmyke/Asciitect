@@ -179,7 +179,8 @@ fn changing_tool_layer_or_frame_cannot_leave_a_stale_placement() {
         session.copy();
         session.paste(1, 1);
         match change {
-            0 => session.set_tool(Tool::Pencil),
+            // A tool that draws puts the paste down instead (see `deselect`).
+            0 => session.set_tool(Tool::Fill),
             1 => {
                 session.set_layer(1);
             }

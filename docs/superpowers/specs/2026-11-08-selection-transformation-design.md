@@ -2,7 +2,7 @@
 
 Demande de Mickaël : refaire l'outil de sélection en outil de sélection **et** de transformation,
 le meilleur de Photoshop et d'Aseprite. **État : propositions en attente de sa validation**, sauf
-le bug du changement de calque, corrigé le même jour.
+le bug du changement de calque, corrigé le même jour. **Validé par Mickaël le 2026-11-08 (« lance le lot ») ; livré le 2026-11-12, version 0.1.23** : voir « État » en fin de document.
 
 ## Existant constaté dans le code
 
@@ -78,3 +78,36 @@ Chaque étape se livre seule, testée, `verify.ps1` vert, textes en clés EN et 
 4. Mode transformation (P7 à P9) : la cellule flottante porte sa transformation ; poignées,
    zones de rotation, curseurs, calage, validation.
 5. Lot suivant : plusieurs calques (décision 2).
+
+## État (2026-11-12, version 0.1.23)
+
+Livré sur la branche `selection-transformation`, fusionnée dans `main` après `verify.ps1`.
+
+- P1 à P5 : fourmis (bleu et tirets clairs, immobiles quand egui coupe ses animations, comme
+  dans les tests), désélection par un outil qui dessine ou un second clic sur l'icône, pot et
+  remplissage partout bornés à la sélection, image et calque gardent la sélection, Maj+Alt donne
+  l'intersection.
+- P6 : menu du clic droit (outil Select) et Maj+F10, menu générique `action_menu.rs` partagé avec
+  le menu d'aide ; Ctrl+D, Ctrl+Maj+D, Ctrl+Maj+I, Ctrl+J, Ctrl+Maj+J ; « Remplir la sélection »
+  sans touche, dans le menu.
+- P7 à P11 : moteur `asciitect_core::transform`, poignées `transform_handles.rs`.
+
+Décisions de Mickaël pendant le lot : reclic sur l'icône = désélectionner s'il y a une
+sélection, sinon menu des variantes (A1, 2026-11-11).
+
+Décisions prises seul, à revoir si besoin :
+- pas d'action « Transformer » (Ctrl+T est déjà Polices) : les poignées sont toujours là sur une
+  sélection, comme dans Aseprite ;
+- un outil qui dessine **pose** ce qui flotte (avant : le jetait) ;
+- la sélection reste sur le nouveau calque après « Calque par copier/couper » ;
+- dans la fiche des raccourcis, lignes regroupées « Resélect., intervertir », « Miroir horiz.,
+  vert. », « Pivoter dr., g. », « Calq. copie, coupe » (abréviation imposée par la largeur en
+  français) ;
+- un pointeur immobile ne déplace plus la surbrillance d'un menu qui s'ouvre sous lui ;
+- le cadre gris des poignées ne se dessine qu'une fois la sélection tournée ou étirée ;
+- curseur de rotation dessiné par l'application (egui n'en a pas).
+
+Reste à voir à l'œil : les fourmis, les poignées et la flèche de rotation ; une rotation libre
+sur des cases 8×16 ; le menu du clic droit près d'un bord de la fenêtre.
+Hors lot : plusieurs calques transformés ensemble (lot suivant, décision 2) ; transformer au
+seul clavier.

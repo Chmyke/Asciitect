@@ -8,7 +8,7 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.23",
+        version: "0.1.24",
         date: "2026-11-12",
         items: &[
             ReleaseItem {
@@ -20,6 +20,32 @@ pub(crate) const RELEASES: &[Release] = &[
                 tag: Some(ReleaseTag::New),
                 en: "Like the look? Apply freezes any of them into your frames for good.",
                 fr: "Le résultat vous plaît ? Appliquer le fige pour de bon dans vos images.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.23",
+        date: "2026-11-12",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The selection grew handles: stretch it, pull a side past the other to mirror it, or turn it from just outside a corner. Characters stay upright, only their places move.",
+                fr: "La sélection a des poignées : étirez-la, tirez un côté au-delà de l'autre pour la retourner, ou faites-la tourner juste à l'extérieur d'un coin. Les caractères restent droits, seule leur place change.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "A right-click with the Select tool opens its menu: deselect, reselect, invert, fill, and layer via copy or cut (Ctrl+J, Ctrl+Shift+J), just like your Photoshop fingers expect.",
+                fr: "Un clic droit avec l'outil de sélection ouvre son menu : désélectionner, resélectionner, intervertir, remplir, et calque par copier ou couper (Ctrl+J, Ctrl+Maj+J), comme vos doigts de Photoshop s'y attendent.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Marching ants! The selection outline walks now, Shift+Alt keeps what two selections share, and the fill stays politely inside the selection.",
+                fr: "Des fourmis ! Le contour de la sélection marche désormais, Maj+Alt garde ce que deux sélections ont en commun, et le pot de peinture reste sagement dans la sélection.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::Fixed),
+                en: "Switching layer or frame no longer drops your selection: picked the wrong layer? Just switch.",
+                fr: "Changer de calque ou d'image ne fait plus perdre la sélection : mauvais calque ? Changez, tout simplement.",
             },
         ],
     },

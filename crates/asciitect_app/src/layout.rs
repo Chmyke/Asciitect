@@ -319,6 +319,9 @@ pub fn show(
             asked = asked.or(crate::selection_bar::show(
                 ui, editor, area, image, editable,
             ));
+            if editor.menu_at.is_some() {
+                asked = asked.or(Some(crate::shortcuts::Action::SelectionMenu));
+            }
         }
     });
     // A double-click on a glyph of the window opens it in the glyph editor, always in view.

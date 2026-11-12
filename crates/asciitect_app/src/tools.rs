@@ -501,7 +501,18 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, menu: &mut VariantMenu) -> Option<
             let tip = tool_tip(keys, action, current, editor.session.right_tool());
             let selected = tool == editor.session.tool;
             let response = icons::button(ui, icon, &action.label(), &tip, selected, true);
-            if let Some(variants) = variants(action) {
+            // A click on the Select tool in force drops the selection when there is one; with
+            // none, it opens the menu of its variants as for the other buttons.
+            let deselects = selected
+                && tool == Tool::Select
+                && response.clicked()
+                && editor.session.has_selection();
+            if deselects {
+                editor.session.deselect();
+            }
+            if deselects {
+                // Done: the click neither opens the menu nor chooses the tool again.
+            } else if let Some(variants) = variants(action) {
                 let ink = icons::ink(selected || response.hovered(), true);
                 ui.painter().add(egui::Shape::convex_polygon(
                     variants_mark(response.rect).to_vec(),

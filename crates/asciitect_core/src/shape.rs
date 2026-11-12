@@ -338,7 +338,18 @@ pub fn square_corner(
 
 /// Cells equal to the start cell on the channels `mask` has on, connected to it by their sides.
 pub fn flood_cells(grid: &Grid, start: (i32, i32), mask: Mask) -> Vec<(i32, i32)> {
-    let Some(target) = grid.get(start.0, start.1) else {
+    flood_cells_within(grid, start, mask, |_| true)
+}
+
+/// `flood_cells` kept to the cells `inside` accepts: it neither starts nor passes outside them,
+/// as a fill inside a selection does.
+pub fn flood_cells_within(
+    grid: &Grid,
+    start: (i32, i32),
+    mask: Mask,
+    inside: impl Fn((i32, i32)) -> bool,
+) -> Vec<(i32, i32)> {
+    let Some(target) = grid.get(start.0, start.1).filter(|_| inside(start)) else {
         return Vec::new();
     };
     let cols = grid.cols() as usize;
@@ -349,7 +360,7 @@ pub fn flood_cells(grid: &Grid, start: (i32, i32), mask: Mask) -> Vec<(i32, i32)
     while let Some((x, y)) = pending.pop() {
         region.push((x, y));
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            if !grid.get(nx, ny).is_some_and(|cell| mask.same(cell, target)) {
+            if !inside((nx, ny)) || !grid.get(nx, ny).is_some_and(|cell| mask.same(cell, target)) {
                 continue;
             }
             let index = ny as usize * cols + nx as usize;

@@ -4,6 +4,7 @@ use super::*;
 use crate::effects::Chain;
 use crate::history::Selections;
 use crate::shape::{flood_region, lasso_region, matching_region};
+use crate::transform::Transform;
 use crate::turn::turned_glyph;
 use crate::{Composition, Font, FontError, TextArt, Turn, read_text_art};
 use std::sync::Arc;
@@ -16,12 +17,49 @@ pub(super) struct Floating {
     /// The selection the cells were lifted from, emptied when they are placed; none for a paste.
     pub(super) source: Option<Region>,
     pending_font: Option<Font>,
+    /// The cells as they were before the transformation under way, which every new shape is
+    /// worked out from again; none while they are not transformed.
+    original: Option<Original>,
+}
+
+/// Floating cells before their transformation, and the transformation they show.
+struct Original {
+    clip: Clip,
+    /// Where the corner of the untransformed box lies on the canvas.
+    at: (i32, i32),
+    transform: Transform,
+    /// Cells added to the place the transformation gives, so that a side being pulled keeps the
+    /// opposite side where it was.
+    offset: (i32, i32),
+}
+
+/// The box a transformation applies to and how it is transformed, for the handles around it:
+/// the untransformed box `w` by `h` with its corner at `(x, y)` on the canvas, turned and
+/// scaled about its middle by `transform`, then moved by `offset` cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransformFrame {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub transform: Transform,
+    pub offset: (i32, i32),
 }
 
 impl Floating {
     /// The cells the floating content covers on the canvas.
     fn shape(&self) -> Region {
         self.clip.shape.at(self.at.0, self.at.1)
+    }
+
+    /// Moves the cells so that their corner is at `at`, their untransformed box with them.
+    fn move_to(&mut self, at: (i32, i32)) {
+        let at = clamp(at.0, at.1);
+        if let Some(original) = &mut self.original {
+            original.at.0 = original.at.0.saturating_add(at.0 - self.at.0);
+            original.at.1 = original.at.1.saturating_add(at.1 - self.at.1);
+        }
+        self.at = at;
     }
 }
 
@@ -35,6 +73,8 @@ fn combined(before: Option<&Region>, shape: Option<Region>, combine: Combine) ->
         (Combine::Remove, Some(before), Some(shape)) => before.minus(&shape),
         (Combine::Remove, before, None) => before.cloned(),
         (Combine::Remove, None, Some(_)) => None,
+        (Combine::Intersect, Some(before), Some(shape)) => before.intersection(&shape),
+        (Combine::Intersect, _, _) => None,
     }
 }
 
@@ -236,7 +276,11 @@ impl Session {
         self.finish_glyph_stroke();
         self.cancel_big_text();
         if self.tool != tool {
-            self.cancel_selection_gesture();
+            if tool.drops_selection() {
+                self.deselect();
+            } else {
+                self.cancel_selection_gesture();
+            }
         }
         self.end_text();
         self.erase_refused = None;
@@ -425,31 +469,161 @@ impl Session {
             // A press outside the floating box, not only outside its shape, makes it jump there.
             let (x, y) = (point.0 - floating.at.0, point.1 - floating.at.1);
             if x < 0 || y < 0 || x >= floating.clip.w as i32 || y >= floating.clip.h as i32 {
-                floating.at = point;
+                floating.move_to(point);
             }
-        } else if let Some(region) = self.selection.clone() {
-            let Some(clip) = self.selected_clip() else {
-                return;
-            };
-            let bounds = region.bounds();
-            self.floating = Some(Floating {
-                clip,
-                at: (bounds.x, bounds.y),
-                source: Some(region),
-                pending_font: None,
-            });
-            self.floating_revision += 1;
-            self.selection_revision += 1;
+        } else {
+            self.lift_selection();
         }
+    }
+
+    /// Lifts the selected cells of the current layer: they float where they are, until placed.
+    fn lift_selection(&mut self) {
+        let Some(region) = self.selection.clone() else {
+            return;
+        };
+        let Some(clip) = self.selected_clip() else {
+            return;
+        };
+        let bounds = region.bounds();
+        self.floating = Some(Floating {
+            clip,
+            at: (bounds.x, bounds.y),
+            source: Some(region),
+            pending_font: None,
+            original: None,
+        });
+        self.floating_revision += 1;
+        self.selection_revision += 1;
     }
 
     pub(super) fn offset_floating(&mut self, dx: i32, dy: i32) {
         if let Some(floating) = &mut self.floating {
-            floating.at = clamp(
+            let at = (
                 floating.at.0.saturating_add(dx),
                 floating.at.1.saturating_add(dy),
             );
+            floating.move_to(at);
         }
+    }
+
+    /// The box the handles of a transformation go around: that of the floating cells before
+    /// their transformation, with it, or else the box of the selection.
+    pub fn transform_frame(&self) -> Option<TransformFrame> {
+        if let Some(floating) = &self.floating {
+            return Some(match &floating.original {
+                Some(original) => TransformFrame {
+                    x: original.at.0,
+                    y: original.at.1,
+                    w: original.clip.w,
+                    h: original.clip.h,
+                    transform: original.transform,
+                    offset: original.offset,
+                },
+                None => TransformFrame {
+                    x: floating.at.0,
+                    y: floating.at.1,
+                    w: floating.clip.w,
+                    h: floating.clip.h,
+                    transform: Transform::IDENTITY,
+                    offset: (0, 0),
+                },
+            });
+        }
+        let bounds = self.selection.as_ref()?.bounds();
+        Some(TransformFrame {
+            x: bounds.x,
+            y: bounds.y,
+            w: bounds.w,
+            h: bounds.h,
+            transform: Transform::IDENTITY,
+            offset: (0, 0),
+        })
+    }
+
+    /// Whether the floating cells show a transformation not yet placed.
+    pub fn is_transforming(&self) -> bool {
+        self.floating
+            .as_ref()
+            .is_some_and(|floating| floating.original.is_some())
+    }
+
+    /// Shows the selected or floating cells transformed by `transform`, moved by `offset` cells:
+    /// the selected cells are lifted first. Worked out again from the cells as they were before
+    /// the transformation, so that a chain of gestures loses nothing; nothing is written until
+    /// the cells are placed (Enter, Apply), and Escape gives them back as they were. Characters
+    /// keep their orientation (see `crate::transform`). Refused on a locked layer; a
+    /// transformation that leaves nothing keeps the last shape.
+    pub fn transform_selection(&mut self, transform: Transform, offset: (i32, i32)) {
+        if self.locked() || self.accepts_text() {
+            return;
+        }
+        if self.floating.is_none() {
+            self.lift_selection();
+        }
+        let geometry = self.doc.geometry();
+        let Some(floating) = &mut self.floating else {
+            return;
+        };
+        let original = floating.original.get_or_insert_with(|| Original {
+            clip: floating.clip.clone(),
+            at: floating.at,
+            transform: Transform::IDENTITY,
+            offset: (0, 0),
+        });
+        let source = &original.clip;
+        let Some(out) = crate::transform::transform(
+            source.w,
+            source.h,
+            |x, y| {
+                let (x, y) = (x as i32, y as i32);
+                source
+                    .holds(x, y)
+                    .then(|| source.cells[(y as u32 * source.w + x as u32) as usize])
+            },
+            |cell: &Cell| cell.is_empty(),
+            (geometry.cell_w, geometry.cell_h),
+            transform,
+        ) else {
+            return;
+        };
+        let turns = transform.glyph_turns().unwrap_or_default();
+        let mut turned: BTreeMap<GlyphId, GlyphId> = BTreeMap::new();
+        let cells: Vec<Cell> = out
+            .cells
+            .iter()
+            .map(|cell| {
+                let mut cell = cell.unwrap_or(Cell::EMPTY);
+                if let Some(ink) = &mut cell.ink {
+                    ink.glyph = *turned.entry(ink.glyph).or_insert_with(|| {
+                        turns
+                            .iter()
+                            .fold(ink.glyph, |id, &turn| turned_glyph(&source.font, id, turn))
+                    });
+                }
+                cell
+            })
+            .collect();
+        let Some(shape) = Region::from_predicate(0, 0, out.w, out.h, |x, y| {
+            out.cells[(y as u32 * out.w + x as u32) as usize].is_some()
+        }) else {
+            return;
+        };
+        let at = (
+            original.at.0.saturating_add(out.x).saturating_add(offset.0),
+            original.at.1.saturating_add(out.y).saturating_add(offset.1),
+        );
+        original.transform = transform;
+        original.offset = offset;
+        floating.clip = Clip {
+            w: out.w,
+            h: out.h,
+            cells,
+            font: source.font.clone(),
+            shape,
+        };
+        floating.at = clamp(at.0, at.1);
+        self.floating_revision += 1;
+        self.selection_revision += 1;
     }
 
     /// The cells of the selection's bounding box, those outside its shape left empty.
@@ -554,13 +728,129 @@ impl Session {
         self.set_selection(Region::rect(0, 0, self.doc.cols(), self.doc.rows()));
     }
 
+    /// Puts down whatever floats, as Apply does, then drops the selection: what choosing a tool
+    /// that draws, or clicking the Select tool again, does.
+    pub fn deselect(&mut self) {
+        if self.floating.is_some() {
+            self.commit_floating();
+        } else {
+            // Ends a selection being dragged out, and a notice about a paste of nothing.
+            self.cancel_selection_gesture();
+        }
+        self.drop_selection();
+    }
+
+    /// Drops the selection, kept for `reselect`.
+    fn drop_selection(&mut self) {
+        if let Some(region) = self.selection.take() {
+            self.dropped_selection = Some(region);
+            self.selection_revision += 1;
+        }
+    }
+
+    /// Brings back the last selection dropped, cut to the canvas; nothing if none was.
+    pub fn reselect(&mut self) {
+        let Some(region) = self.dropped_selection.clone() else {
+            return;
+        };
+        self.cancel_selection_gesture();
+        self.set_selection(Some(region));
+    }
+
+    /// Whether `reselect` has a selection to bring back.
+    pub fn can_reselect(&self) -> bool {
+        self.dropped_selection.is_some()
+    }
+
+    /// Selects the cells of the canvas the selection leaves out, and only those; with no
+    /// selection, the whole canvas.
+    pub fn invert_selection(&mut self) {
+        self.cancel_selection_gesture();
+        let (cols, rows) = (self.doc.cols(), self.doc.rows());
+        let Some(all) = Region::rect(0, 0, cols, rows) else {
+            return;
+        };
+        let after = match self.selection.as_ref() {
+            Some(region) => all.minus(region),
+            None => Some(all),
+        };
+        match after {
+            Some(region) => self.set_selection(Some(region)),
+            None => self.drop_selection(),
+        }
+    }
+
+    /// Paints the brush over every selected cell of the current layer, as one edit.
+    pub fn fill_selection(&mut self) {
+        self.commit_floating();
+        if self.locked() {
+            return;
+        }
+        let Some(region) = self.selection.clone() else {
+            return;
+        };
+        self.finish_palette_edit();
+        let writes: Vec<((i32, i32), Reflection)> = region
+            .cells()
+            .map(|cell| (cell, Reflection::Itself))
+            .collect();
+        let rule = self.brush_rule(&writes);
+        if let Some(edit) = self.mirrored_edit(self.frame, &writes, &rule) {
+            self.commit(edit);
+        }
+    }
+
+    /// Puts the selected cells of the current layer, in the current frame, on a new layer just
+    /// above it, at the same place, and makes it the current layer; `cut` empties them on the
+    /// layer they came from. One undo step; the selection stays, now on the new layer. A cut on
+    /// a locked layer is refused, a copy is not. Refused like `insert_layer` past the budget.
+    pub fn layer_via(&mut self, cut: bool) -> Result<(), DocError> {
+        self.commit_floating();
+        let Some(region) = self.selection.clone() else {
+            return Ok(());
+        };
+        if cut && self.locked() {
+            return Ok(());
+        }
+        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+            return Ok(());
+        };
+        let cells: Vec<(i32, i32, Cell)> = region
+            .cells()
+            .filter_map(|(x, y)| grid.get(x, y).map(|cell| (x, y, cell)))
+            .filter(|(_, _, cell)| !cell.is_empty())
+            .collect();
+        let (cols, rows) = (self.doc.cols(), self.doc.rows());
+        self.require_cells(
+            self.doc.layers().len() + 1,
+            self.doc.frames().len(),
+            cols,
+            rows,
+        )?;
+        self.one_step(|session| {
+            if cut {
+                session.write(cells.iter().map(|&(x, y, _)| (x, y, Cell::EMPTY)));
+            }
+            // `insert_layer` checked the budget above: it cannot refuse now.
+            let _ = session.insert_layer();
+            session.write(cells.iter().copied());
+        });
+        self.set_selection(Some(region));
+        Ok(())
+    }
+
+    /// Whether there is something `deselect` would drop: a selection or floating cells.
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some() || self.floating.is_some()
+    }
+
     /// Drops the selection; while pasted cells float or a selection is being dragged, only
     /// discards that.
     pub fn clear_selection(&mut self) {
         if self.cancel_selection_gesture() {
             return;
         }
-        self.set_selection(None);
+        self.drop_selection();
     }
 
     /// The selection as it should be drawn right now: the floating cells where they are, the
@@ -585,7 +875,7 @@ impl Session {
             Some(drag) if drag.tool == Tool::Select && drag.select_shape == SelectShape::Rect => {
                 match drag.combine {
                     Combine::Replace => self.clip_rect(drag.start, drag.last).map(Region::from),
-                    Combine::Add | Combine::Remove => drag.combined.clone(),
+                    Combine::Add | Combine::Remove | Combine::Intersect => drag.combined.clone(),
                 }
             }
             _ => self.selection.clone(),
@@ -708,6 +998,7 @@ impl Session {
             at: clamp(at.0, at.1),
             source: None,
             pending_font: None,
+            original: None,
         });
         self.floating_revision += 1;
         self.selection_revision += 1;
@@ -752,6 +1043,7 @@ impl Session {
             at: clamp(x, y),
             source: None,
             pending_font,
+            original: None,
         });
         self.floating_revision += 1;
         self.selection_revision += 1;
@@ -781,6 +1073,8 @@ impl Session {
         if let Some(floating) = &mut self.floating {
             floating.at = turned_origin(floating.at, floating.clip.w, floating.clip.h, turn);
             floating.clip = floating.clip.turned(turn);
+            // The turn is part of the cells now: a transformation starts again from them.
+            floating.original = None;
             self.floating_revision += 1;
             self.selection_revision += 1;
             return;
@@ -798,6 +1092,7 @@ impl Session {
             at,
             source: Some(region),
             pending_font: None,
+            original: None,
         });
         self.commit_floating();
     }

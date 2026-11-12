@@ -353,16 +353,17 @@ fn nothing_turns_without_a_selection_on_a_locked_layer_during_a_gesture_or_while
     assert!(locked.selection().is_some());
 
     // A pencil stroke not yet released, with a selection.
+    // Choosing the pencil drops the selection: Select all with the pencil makes one.
     let mut stroke = session(4, 2, &cells);
-    select(&mut stroke, 0, 0, 1, 0);
     stroke.set_tool(Tool::Pencil);
+    stroke.select_all();
     stroke.pointer_down(3, 1);
     assert!(stroke.selection().is_some());
 
     // The text cursor put by a click, with a selection.
     let mut typing = session(4, 2, &cells);
-    select(&mut typing, 0, 0, 1, 0);
     typing.set_tool(Tool::Text);
+    typing.select_all();
     typing.pointer_down(3, 1);
     typing.pointer_up(3, 1);
     assert!(typing.accepts_text());

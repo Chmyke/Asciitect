@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use asciitect_core::{Edge, Region, Session};
-use eframe::egui::{Painter, Rect, Stroke, StrokeKind, epaint::RectShape, pos2, vec2};
+use eframe::egui::{Mesh, Painter, Rect, Shape, Stroke, StrokeKind, epaint::RectShape, pos2, vec2};
 
 use crate::{theme, view};
 
@@ -220,6 +220,7 @@ fn paint_bands(
     size: (u32, u32),
     origin: (i32, i32),
     lines: &Lines,
+    ants: bool,
 ) {
     let sight = painter.clip_rect();
     let ppp = painter.pixels_per_point();
@@ -252,21 +253,114 @@ fn paint_bands(
     if count > MOST_BANDS {
         let (w, h) = lines.size;
         let rect = view::cells_rect(image, size.0, size.1, origin.0, origin.1, w, h);
-        painter.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, theme::BLUE),
-            StrokeKind::Outside,
-        );
+        paint_box(painter, rect);
         return;
     }
+    let phase = ants.then(|| ants_phase(painter));
+    let mut walk = Mesh::default();
     for band in across.chain(down).flatten() {
         let rect = band_rect(image, size, origin, band, ppp);
         if rect.intersects(sight) {
             // Already on the pixels it should be: rounding it again would move its outer side.
             painter.add(RectShape::filled(rect, 0.0, theme::BLUE).with_round_to_pixels(false));
+            if let Some(phase) = phase {
+                add_ants(&mut walk, rect.intersect(sight), phase);
+            }
         }
     }
+    paint_walk(painter, walk);
+}
+
+/// Paints the ants gathered in `walk` as one shape, however many they are.
+fn paint_walk(painter: &Painter, walk: Mesh) {
+    if !walk.is_empty() {
+        painter.add(Shape::mesh(walk));
+    }
+}
+
+/// Length of one dash of the marching ants, and of the gap after it, in points.
+const ANT: f32 = 4.0;
+/// How far the ants walk in a second, in points.
+const ANT_SPEED: f32 = 16.0;
+/// How often the ants take a step.
+const ANT_STEP: std::time::Duration = std::time::Duration::from_millis(60);
+
+/// Where the ants are along their path now; asks for the next step to be painted. With the
+/// animations of egui turned off (`animation_time` of zero, as in the tests), they stand still.
+fn ants_phase(painter: &Painter) -> f32 {
+    let ctx = painter.ctx();
+    if ctx.global_style().animation_time <= 0.0 {
+        return 0.0;
+    }
+    ctx.request_repaint_after(ANT_STEP);
+    let time = ctx.input(|input| input.time) as f32;
+    (time * ANT_SPEED).rem_euclid(2.0 * ANT)
+}
+
+/// The dashes between `low` and `high` on a path whose dashes start every `2 * ANT` from
+/// `-phase`: the parts of the line the light ants cover.
+fn dashes(low: f32, high: f32, phase: f32) -> Vec<(f32, f32)> {
+    let period = 2.0 * ANT;
+    let mut start = low - (low + phase).rem_euclid(period);
+    let mut out = Vec::new();
+    while start < high {
+        let (from, to) = (start.max(low), (start + ANT).min(high));
+        if from < to {
+            out.push((from, to));
+        }
+        start += period;
+    }
+    out
+}
+
+/// Adds to `walk` the light ants over the blue band `band`, along its long side: with the blue
+/// between them, the dashed line of a selection, walking as `phase` grows.
+fn add_ants(walk: &mut Mesh, band: Rect, phase: f32) {
+    if !band.is_positive() {
+        return;
+    }
+    let along_x = band.width() >= band.height();
+    let (low, high) = if along_x {
+        (band.min.x, band.max.x)
+    } else {
+        (band.min.y, band.max.y)
+    };
+    for (from, to) in dashes(low, high, phase) {
+        let dash = if along_x {
+            Rect::from_x_y_ranges(from..=to, band.y_range())
+        } else {
+            Rect::from_x_y_ranges(band.x_range(), from..=to)
+        };
+        walk.add_colored_rect(dash, theme::TEXT);
+    }
+}
+
+/// The four sides of `rect` as bands one point wide, just outside it, as a stroke drawn outside.
+fn sides(rect: Rect) -> [Rect; 4] {
+    let outer = rect.expand(1.0);
+    [
+        Rect::from_min_max(outer.min, pos2(outer.max.x, rect.min.y)),
+        Rect::from_min_max(pos2(outer.min.x, rect.max.y), outer.max),
+        Rect::from_min_max(pos2(outer.min.x, rect.min.y), pos2(rect.min.x, rect.max.y)),
+        Rect::from_min_max(pos2(rect.max.x, rect.min.y), pos2(outer.max.x, rect.max.y)),
+    ]
+}
+
+/// The blue box `rect` with its ants walking around it.
+fn paint_box(painter: &Painter, rect: Rect) {
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, theme::BLUE),
+        StrokeKind::Outside,
+    );
+    let phase = ants_phase(painter);
+    let sight = painter.clip_rect();
+    let mut walk = Mesh::default();
+    for side in sides(rect) {
+        add_ants(&mut walk, side.intersect(sight), phase);
+    }
+    paint_walk(painter, walk);
 }
 
 /// The bands worked out for one shape.
@@ -300,8 +394,7 @@ impl SelectionOutline {
             // egui's own stroke, as ever: the bands match it on whole pixels, but at a screen
             // density such as 125 % its blurred outer edge is a shade darker.
             let rect = view::cells_rect(image, cols, rows, x, y, bounds.w, bounds.h);
-            let stroke = Stroke::new(1.0, theme::BLUE);
-            painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
+            paint_box(painter, rect);
             return;
         }
         let shape = region.at(0, 0);
@@ -320,7 +413,7 @@ impl SelectionOutline {
         let Some(drawn) = &self.drawn else {
             return;
         };
-        paint_bands(painter, image, (cols, rows), (x, y), &drawn.lines);
+        paint_bands(painter, image, (cols, rows), (x, y), &drawn.lines, true);
     }
 
     /// The count of changes of the shape the bands were worked out at, for the tests.
@@ -473,7 +566,14 @@ mod tests {
             });
             let now = rendered(ppp, move |painter| {
                 let shape = Region::rect(0, 0, w, h).unwrap();
-                paint_bands(painter, image, (cols, rows), (x, y), &Lines::of(&shape));
+                paint_bands(
+                    painter,
+                    image,
+                    (cols, rows),
+                    (x, y),
+                    &Lines::of(&shape),
+                    false,
+                );
             });
             let differ = before
                 .enumerate_pixels()
@@ -497,6 +597,17 @@ mod tests {
     }
 
     /// How many blue rectangles a frame drew: the bands.
+    #[test]
+    fn the_ants_walk_along_the_line_and_stay_on_it() {
+        assert_eq!(dashes(0.0, 16.0, 0.0), vec![(0.0, 4.0), (8.0, 12.0)]);
+        assert_eq!(
+            dashes(0.0, 16.0, 2.0),
+            vec![(0.0, 2.0), (6.0, 10.0), (14.0, 16.0)]
+        );
+        assert_eq!(dashes(3.0, 5.0, 0.0), vec![(3.0, 4.0)]);
+        assert!(dashes(5.0, 7.0, 0.0).is_empty(), "a gap");
+    }
+
     fn blue_rects(output: &egui::FullOutput) -> usize {
         output
             .shapes
@@ -608,7 +719,7 @@ mod tests {
         let lines = Lines::of(&shape);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.painter_at(Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0, 40.0)));
-            paint_bands(&painter, image, (100, 75), (0, 0), &lines);
+            paint_bands(&painter, image, (100, 75), (0, 0), &lines, true);
         });
         output.textures_delta.clear();
         // The first cell's four, not the far one's.
@@ -635,7 +746,14 @@ mod tests {
             ..Default::default()
         };
         let mut output = ctx.run_ui(input, |ui| {
-            paint_bands(&ui.painter_at(sight), image, (side, side), (0, 0), lines);
+            paint_bands(
+                &ui.painter_at(sight),
+                image,
+                (side, side),
+                (0, 0),
+                lines,
+                true,
+            );
         });
         output.textures_delta.clear();
         output
@@ -706,7 +824,7 @@ mod tests {
             for _ in 0..5 {
                 let started = std::time::Instant::now();
                 let output = ctx.run_ui(input(), |ui| {
-                    paint_bands(ui.painter(), image, (side, side), (0, 0), &lines);
+                    paint_bands(ui.painter(), image, (side, side), (0, 0), &lines, true);
                 });
                 let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
                 frame = frame.min(started.elapsed());

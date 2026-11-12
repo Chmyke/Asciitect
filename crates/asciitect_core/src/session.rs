@@ -20,7 +20,7 @@ mod text;
 pub use colors::Well;
 pub use effects::TrackId;
 pub use gradient::GradientSettings;
-pub use selection::{PasteNotice, SelectionPreview};
+pub use selection::{PasteNotice, SelectionPreview, TransformFrame};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -35,7 +35,7 @@ use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BoxStyle, BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document,
     GlyphId, History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb,
-    check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
+    check_cells, flood_cells_within, footprint, line_cells, matching_cells, mirrored_writes,
     square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 
@@ -69,6 +69,18 @@ pub enum Tool {
     Reference,
     /// Moves, turns or scales the current layer by dragging on the canvas; writes no cell.
     MoveLayer,
+}
+
+impl Tool {
+    /// Whether choosing this tool drops the selection: the tools that draw by hand do. The fill
+    /// and the gradient keep it, to paint inside it; the picker and the tools that write no
+    /// cell keep it too.
+    pub fn drops_selection(self) -> bool {
+        matches!(
+            self,
+            Tool::Pencil | Tool::Eraser | Tool::Rect | Tool::Ellipse | Tool::Text
+        )
+    }
 }
 
 /// What a drag of the Move layer tool changes on the layer's motion.
@@ -141,6 +153,8 @@ pub enum Combine {
     Add,
     /// The shape is taken out of the selection (Alt held).
     Remove,
+    /// Only the cells both the shape and the selection hold stay (Shift and Alt held).
+    Intersect,
 }
 
 /// A mouse button that can lead a pointer gesture.
@@ -528,6 +542,8 @@ pub struct Session {
     selection: Option<Region>,
     /// Grows each time the shape of `selection_outline` may have changed; a move does not count.
     selection_revision: u64,
+    /// The last selection dropped, which Reselect brings back.
+    dropped_selection: Option<Region>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
     /// Counts the changes of the floating content, for views that keep a picture of it.
@@ -641,6 +657,7 @@ impl Session {
             frame: 0,
             selection: None,
             selection_revision: 0,
+            dropped_selection: None,
             clipboard: None,
             floating: None,
             floating_revision: 0,
@@ -748,13 +765,14 @@ impl Session {
         self.mark(Dirty::All);
     }
 
-    /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
+    /// Makes `frame` the edited frame, dropping any floating paste and keeping the selection,
+    /// the same cells on that frame, as `set_layer` does; returns
     /// false, changing nothing, if there is no such frame. It ends the notices of a refusal, so
     /// that coming back to the frame does not revive them.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
-            self.finish_cel_edit();
+            self.settle_cel_edit();
             self.erase_refused = None;
             self.refused = None;
             self.frame = frame;
@@ -2191,13 +2209,20 @@ impl Session {
             let Some(grid) = self.doc.cel(layer, frame) else {
                 continue;
             };
+            // A selection keeps the fill inside it, as a fence: a press outside fills nothing.
+            let selection = self.selection.as_ref();
+            let inside = |cell: (i32, i32)| selection.is_none_or(|region| region.contains(cell));
             let copies: Vec<(Reflection, Vec<(i32, i32)>)> = presses
                 .iter()
                 .map(|&(reflection, at, model)| {
-                    let region = if self.fill.everywhere {
-                        matching_cells(grid, model, self.mask)
+                    let region = if !inside(at) {
+                        Vec::new()
+                    } else if self.fill.everywhere {
+                        let mut found = matching_cells(grid, model, self.mask);
+                        found.retain(|&cell| inside(cell));
+                        found
                     } else {
-                        flood_cells(grid, at, self.mask)
+                        flood_cells_within(grid, at, self.mask, inside)
                     };
                     (reflection, region)
                 })
@@ -2733,6 +2758,270 @@ mod tests {
         click(&mut s, 0, 0);
         assert!(s.doc().cel(0, 0).unwrap().get(0, 0).unwrap().is_empty());
         assert!(!s.doc().cel(1, 0).unwrap().get(0, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_selection_stays_the_same_cells_on_another_frame() {
+        let mut s = session();
+        s.insert_frame(false).unwrap();
+        select(&mut s, (1, 1), (3, 2));
+        let made = s.selection().cloned();
+        assert!(s.set_frame(0));
+        assert_eq!(s.selection(), made.as_ref());
+    }
+
+    #[test]
+    fn shift_and_alt_keep_what_the_two_shapes_share() {
+        let mut s = session();
+        select(&mut s, (0, 0), (2, 2));
+        s.set_combine(Combine::Intersect);
+        select(&mut s, (1, 1), (4, 3));
+        assert_eq!(
+            s.selection(),
+            Some(&Region::from(CellRect {
+                x: 1,
+                y: 1,
+                w: 2,
+                h: 2
+            }))
+        );
+        s.set_combine(Combine::Intersect);
+        select(&mut s, (5, 0), (5, 0));
+        assert_eq!(s.selection(), None, "nothing shared, nothing left");
+    }
+
+    #[test]
+    fn a_tool_that_draws_drops_the_selection_the_fill_keeps_it() {
+        let mut s = session();
+        select(&mut s, (0, 0), (1, 1));
+        s.set_tool(Tool::Fill);
+        assert!(s.selection().is_some(), "the fill paints inside it");
+        s.set_tool(Tool::Gradient);
+        s.set_tool(Tool::Picker);
+        assert!(s.selection().is_some());
+        s.set_tool(Tool::Pencil);
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn choosing_a_tool_that_draws_puts_floating_cells_down() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        select(&mut s, (0, 0), (0, 0));
+        s.copy();
+        s.paste(2, 0);
+        assert!(s.has_floating_selection());
+        s.set_tool(Tool::Rect);
+        assert!(!s.has_floating_selection());
+        assert_eq!(glyph_at(&s, 2, 0), Some(65), "put down where it was pasted");
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn the_fill_stays_inside_the_selection() {
+        let mut s = session();
+        select(&mut s, (1, 1), (2, 2));
+        s.set_tool(Tool::Fill);
+        s.brush.glyph = Some(GlyphId(35));
+        click(&mut s, 1, 1);
+        for y in 0..4 {
+            for x in 0..6 {
+                let inside = (1..=2).contains(&x) && (1..=2).contains(&y);
+                assert_eq!(glyph_at(&s, x, y).is_some(), inside, "({x}, {y})");
+            }
+        }
+        click(&mut s, 5, 3);
+        assert_eq!(glyph_at(&s, 5, 3), None, "a press outside fills nothing");
+    }
+
+    #[test]
+    fn the_fill_everywhere_stays_inside_the_selection_too() {
+        let mut s = session();
+        select(&mut s, (0, 0), (0, 3));
+        s.set_tool(Tool::Fill);
+        s.fill.everywhere = true;
+        s.brush.glyph = Some(GlyphId(35));
+        click(&mut s, 0, 0);
+        assert_eq!(glyph_at(&s, 0, 3), Some(35));
+        assert_eq!(glyph_at(&s, 3, 3), None);
+    }
+
+    #[test]
+    fn reselect_brings_back_the_selection_dropped() {
+        let mut s = session();
+        assert!(!s.can_reselect());
+        select(&mut s, (1, 1), (2, 2));
+        let made = s.selection().cloned();
+        s.clear_selection();
+        assert_eq!(s.selection(), None);
+        s.reselect();
+        assert_eq!(s.selection(), made.as_ref());
+        s.set_tool(Tool::Pencil);
+        s.reselect();
+        assert_eq!(s.selection(), made.as_ref(), "after a tool dropped it too");
+    }
+
+    #[test]
+    fn invert_selects_what_the_selection_leaves_out() {
+        let mut s = session();
+        s.invert_selection();
+        assert_eq!(
+            s.selection(),
+            Region::rect(0, 0, 6, 4).as_ref(),
+            "none: all"
+        );
+        s.clear_selection();
+        select(&mut s, (0, 0), (5, 2));
+        s.invert_selection();
+        let cells: Vec<(i32, i32)> = s.selection().unwrap().cells().collect();
+        assert_eq!(cells, (0..6).map(|x| (x, 3)).collect::<Vec<_>>());
+        s.select_all();
+        s.invert_selection();
+        assert_eq!(s.selection(), None, "all: none");
+    }
+
+    #[test]
+    fn fill_selection_paints_every_selected_cell_in_one_step() {
+        let mut s = session();
+        select(&mut s, (1, 1), (2, 1));
+        s.brush.glyph = Some(GlyphId(35));
+        s.fill_selection();
+        assert_eq!(glyph_at(&s, 1, 1), Some(35));
+        assert_eq!(glyph_at(&s, 2, 1), Some(35));
+        assert_eq!(glyph_at(&s, 3, 1), None);
+        s.undo();
+        assert_eq!(glyph_at(&s, 1, 1), None);
+    }
+
+    #[test]
+    fn layer_via_copy_and_cut_put_the_cells_on_a_new_layer_above() {
+        let mut s = session();
+        put(&mut s, 1, 1, 65);
+        put(&mut s, 4, 3, 65);
+        select(&mut s, (0, 0), (2, 2));
+        s.layer_via(false).unwrap();
+        assert_eq!((s.doc().layers().len(), s.layer()), (2, 1));
+        let on_new = |s: &Session, x, y| !s.doc().cel(1, 0).unwrap().get(x, y).unwrap().is_empty();
+        assert!(on_new(&s, 1, 1), "copied");
+        assert!(!on_new(&s, 4, 3), "only what was selected");
+        assert!(
+            !s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "a copy"
+        );
+        assert!(
+            s.selection().is_some(),
+            "the selection stays, on the new layer"
+        );
+        s.undo();
+        assert_eq!(s.doc().layers().len(), 1, "one step");
+        assert!(s.set_layer(0));
+        select(&mut s, (0, 0), (2, 2));
+        s.layer_via(true).unwrap();
+        assert!(on_new(&s, 1, 1));
+        assert!(
+            s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "cut"
+        );
+        assert!(!s.doc().cel(0, 0).unwrap().get(4, 3).unwrap().is_empty());
+        s.undo();
+        assert_eq!(s.doc().layers().len(), 1);
+        assert!(
+            !s.doc().cel(0, 0).unwrap().get(1, 1).unwrap().is_empty(),
+            "back"
+        );
+    }
+
+    fn scaled(scale_x: f64, scale_y: f64) -> crate::transform::Transform {
+        crate::transform::Transform {
+            scale_x,
+            scale_y,
+            angle: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_transformation_floats_until_placed_and_escape_gives_the_cells_back() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        put(&mut s, 1, 0, 35);
+        let before = s.doc().clone();
+        select(&mut s, (0, 0), (1, 0));
+        s.transform_selection(scaled(-1.0, 1.0), (0, 0));
+        assert!(s.is_transforming());
+        assert_eq!(s.doc(), &before, "nothing written yet");
+        assert_eq!(
+            s.selection_preview_at(0, 0).unwrap().ink.unwrap().glyph.0,
+            35
+        );
+        s.clear_selection();
+        assert!(!s.has_floating_selection());
+        assert_eq!(s.doc(), &before, "Escape gives them back");
+        assert!(s.selection().is_some(), "and keeps the selection");
+        s.transform_selection(scaled(-1.0, 1.0), (0, 0));
+        s.commit_floating();
+        assert_eq!(
+            (glyph_at(&s, 0, 0), glyph_at(&s, 1, 0)),
+            (Some(35), Some(65))
+        );
+        s.undo();
+        assert_eq!(s.doc(), &before, "one undo step");
+    }
+
+    #[test]
+    fn a_chain_of_transformations_starts_again_from_the_cells_each_time() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        put(&mut s, 1, 0, 35);
+        put(&mut s, 2, 0, 65);
+        put(&mut s, 3, 0, 35);
+        let before = s.doc().clone();
+        select(&mut s, (0, 0), (3, 0));
+        s.transform_selection(scaled(0.25, 1.0), (0, 0));
+        s.transform_selection(crate::transform::Transform::IDENTITY, (0, 0));
+        s.commit_floating();
+        assert_eq!(
+            s.doc(),
+            &before,
+            "shrunk to one cell and back: nothing lost"
+        );
+    }
+
+    #[test]
+    fn the_frame_moves_with_the_floating_cells_and_an_offset_moves_the_result() {
+        let mut s = session();
+        put(&mut s, 1, 1, 65);
+        select(&mut s, (1, 1), (1, 1));
+        let frame = s.transform_frame().unwrap();
+        assert_eq!((frame.x, frame.y, frame.w, frame.h), (1, 1, 1, 1));
+        s.transform_selection(scaled(2.0, 1.0), (1, 0));
+        let frame = s.transform_frame().unwrap();
+        assert_eq!(
+            (frame.x, frame.y),
+            (1, 1),
+            "the box before the transformation"
+        );
+        assert_eq!(frame.offset, (1, 0));
+        // Two cells wide about the middle of (1, 1), a half cell going left: (0, 1) and (1, 1);
+        // moved one cell right by the offset: (1, 1) and (2, 1).
+        s.commit_floating();
+        for x in [1, 2] {
+            assert_eq!(glyph_at(&s, x, 1), Some(65), "({x}, 1)");
+        }
+        assert_eq!(glyph_at(&s, 0, 1), None);
+        assert_eq!(glyph_at(&s, 3, 1), None);
+    }
+
+    #[test]
+    fn a_locked_layer_refuses_a_transformation() {
+        let mut s = session();
+        put(&mut s, 0, 0, 65);
+        select(&mut s, (0, 0), (0, 0));
+        let mut doc = s.doc().clone();
+        doc.layer_mut(0).unwrap().locked = true;
+        let mut s = Session::new(doc);
+        s.select_region(Region::rect(0, 0, 1, 1).unwrap());
+        s.transform_selection(scaled(2.0, 2.0), (0, 0));
+        assert!(!s.has_floating_selection());
     }
 
     #[test]

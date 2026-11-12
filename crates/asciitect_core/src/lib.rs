@@ -30,6 +30,7 @@ mod region;
 mod session;
 mod shape;
 mod text_art;
+pub mod transform;
 mod turn;
 
 pub use anchor::{Align, Anchor};
@@ -66,11 +67,11 @@ pub use region::{Edge, Outline, Region};
 pub use session::{
     Brush, Button, Combine, FillMode, GradientSettings, LayerHandle, PasteNotice, RectShape,
     Refused, SelectShape, SelectionPreview, Session, ShapeWrite, StateId, TextCursor, TextShape,
-    Tool, ToolSettings, TrackId, ViewId, Well,
+    Tool, ToolSettings, TrackId, TransformFrame, ViewId, Well,
 };
 pub use shape::{
-    ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, line_cells,
-    matching_cells, rect_cells, square_corner, thick_ellipse_cells, thick_rect_cells,
+    ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, flood_cells_within,
+    line_cells, matching_cells, rect_cells, square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 pub use text_art::{TextArt, read_text_art};
 pub use turn::{Turn, turned_char};
