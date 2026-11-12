@@ -40,12 +40,22 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sleep } from './cdp.mjs';
+
+/** Whether the file at `path` opens for reading and writing: no other program holds it. */
+function readable(path) {
+  try {
+    closeSync(openSync(path, 'r+'));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** The test projects (tracked by git) and the outline font the exports are compared on. */
@@ -410,7 +420,12 @@ export async function fileScenarios(kit) {
     page.path = (name) => join(folder, name);
     /** The path of the file the browser finished downloading under `name`, or null after `ms`. */
     page.download = async (name, ms = 8000) => {
-      for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (page.downloads.includes(name)) return page.path(name); await sleep(100); }
+      for (const t0 = Date.now(); Date.now() - t0 < ms;) {
+        // Edge says "completed" a moment before it (or the virus scanner) lets go of the file:
+        // the path is handed over once the file opens.
+        if (page.downloads.includes(name) && readable(page.path(name))) return page.path(name);
+        await sleep(100);
+      }
       return null;
     };
     /** Nothing was downloaded, nor started, over the next `ms`. */
