@@ -241,6 +241,11 @@ fn painting_a_moving_drawing_mends_the_ghost_of_the_other_frames_of_its_block() 
     assert_eq!(shown.rgba, fresh.rgba, "the ghost of frame 1 is mended");
 }
 
+/// The "thumbnails of the next frames" of the spec are the onion skin's ghosts: the app keeps no
+/// thumbnail cache (the export dialog renders its own when it opens), so the onion skin is the
+/// only picture of other frames to refresh. The Wave after Trails is what makes the test fail
+/// when an edit dirties its cell only: Trails alone leaves the earlier cells where they were
+/// drawn, inside the region mended; the Wave shows them at frame 1 two cells away, outside it.
 #[test]
 fn an_edit_under_trails_refreshes_the_thumbnails_of_the_next_frames() {
     use asciitect_app::animation::onion_region;

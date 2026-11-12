@@ -1485,10 +1485,14 @@ impl Session {
     }
 
     /// Whether a tool gesture is in progress on the canvas (a button held, with the mouse or the
-    /// keyboard cursor) or a floating selection is being placed: the canvas then shows the
-    /// current layer where the tools write it, without its motion effects.
+    /// keyboard cursor), a floating selection is being placed, text is being typed at its caret
+    /// or big letters are anchored: the canvas then shows the current layer where the tools write
+    /// it, without its motion effects.
     pub fn holding(&self) -> bool {
-        self.drag().is_some() || self.floating.is_some()
+        self.drag().is_some()
+            || self.floating.is_some()
+            || self.accepts_text()
+            || self.big_text.is_some()
     }
 
     /// What cell (`x`, `y`) of the current layer would become under `tool` written by the copy

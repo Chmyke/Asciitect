@@ -672,39 +672,151 @@ fn colour_effects_stay_visible_during_a_stroke() {
     stroke_under(vec![red_to_green(), rows_wave()]);
 }
 
+/// Whether the canvas of `window` shows its layer still (`still`) or moved, and nothing else.
+fn assert_still(window: &Window, screen: &Screen, still: bool, what: &str) {
+    let doc = window.state().editor.session.doc();
+    assert_eq!(
+        window.state().editor.session.holding(),
+        still,
+        "{what}: holding"
+    );
+    assert_eq!(screen.shows(&without_motion(doc)), still, "{what}: still");
+    assert_eq!(screen.shows(doc), !still, "{what}: moved");
+}
+
 #[test]
 fn a_floating_selection_is_placed_where_it_is_seen() {
-    let doc = waved_drawing(vec![rows_wave()]);
-    let (mut window, screen) = screen_on(doc);
-    {
-        let session = &mut window.state_mut().editor.session;
-        // A `#` of row 2, which the wave leaves in place, pasted over row 3, which it moves.
-        session.select_region(asciitect_core::Region::rect(0, 2, 1, 1).unwrap());
-        session.copy();
-        session.paste(10, 3);
-        assert!(session.has_floating_selection());
-        assert!(session.holding());
-    }
+    use asciitect_app::shortcuts::Action;
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    // A `#` of row 2, which the wave leaves in place, selected, copied, then pasted over row 3,
+    // which it moves, with the pointer there.
+    window.state_mut().editor.session.tool = Tool::Select;
+    click(&mut window, 0, 2);
+    window.state_mut().perform(Action::Copy);
+    let pointer = cell_center(&window, 9, 3);
+    send(&mut window, [Event::PointerMoved(pointer)]);
+    window.state_mut().perform(Action::Paste);
     window.run();
-    let session = &window.state().editor.session;
-    assert!(
-        session.selection_preview_at(10, 3).is_some(),
-        "the floating cell is drawn on the cell it was pasted on"
-    );
-    assert!(
-        screen.shows(&without_motion(session.doc())),
-        "under it, the layer shows where the paste will write"
-    );
-    window.state_mut().editor.session.commit_floating();
+    assert!(window.state().editor.session.has_floating_selection());
+    // The arrows place it one cell right.
+    window.key_press(Key::ArrowRight);
     window.run();
-    assert!(!window.state().editor.session.holding());
+    assert!(
+        window
+            .state()
+            .editor
+            .session
+            .selection_preview_at(10, 3)
+            .is_some(),
+        "the floating cell is drawn on the cell it is placed on"
+    );
+    assert_still(&window, &screen, true, "placing");
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(!window.state().editor.session.has_floating_selection());
     assert_eq!(
         char_at(&window, 10, 3),
         Some('#'),
         "written where it was seen"
     );
-    assert!(
-        screen.shows(window.state().editor.session.doc()),
-        "placed: the layer moves again"
+    assert_still(&window, &screen, false, "placed");
+}
+
+#[test]
+fn typing_text_shows_the_layer_without_its_motion_effects() {
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    window.key_press(Key::T);
+    window.run();
+    click(&mut window, 10, 3);
+    assert!(window.state().editor.session.accepts_text());
+    assert_still(&window, &screen, true, "the caret open");
+    send(&mut window, [Event::Text("AB".into())]);
+    assert_eq!(char_at(&window, 10, 3), Some('A'), "typed at the caret");
+    assert_eq!(char_at(&window, 11, 3), Some('B'));
+    assert_still(&window, &screen, true, "typing");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(!window.state().editor.session.accepts_text());
+    assert_still(&window, &screen, false, "the caret closed");
+}
+
+#[test]
+fn big_letters_show_the_layer_without_its_motion_effects() {
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    window.key_press(Key::J);
+    window.run();
+    click(&mut window, 9, 1);
+    assert!(window.state().editor.session.big_text_at().is_some());
+    assert_still(&window, &screen, true, "anchored, nothing typed");
+    send(&mut window, [Event::Text("I".into())]);
+    assert!(window.state().editor.session.has_floating_selection());
+    assert_still(&window, &screen, true, "the letters previewed");
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().editor.session.big_text_at(), None);
+    assert_still(&window, &screen, false, "cancelled");
+}
+
+#[test]
+fn a_keyboard_stroke_shows_the_layer_without_its_motion_effects() {
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    // The mouse rests over cell (10, 3), then a key puts the cursor there.
+    let pointer = cell_center(&window, 10, 3);
+    send(&mut window, [Event::PointerMoved(pointer)]);
+    window.key_press(Key::ArrowDown);
+    window.run();
+    assert_eq!(window.state().editor.key_cursor.at, Some((10, 3)));
+    window.key_press(Key::Enter);
+    window.run();
+    assert_still(&window, &screen, true, "Enter held");
+    for _ in 0..2 {
+        window.key_press(Key::ArrowRight);
+        window.run();
+    }
+    assert_still(&window, &screen, true, "the cursor moved");
+    window.key_press(Key::Enter);
+    window.run();
+    for x in 10..=12 {
+        assert_eq!(char_at(&window, x, 3), Some('#'), "cell {x}, 3");
+    }
+    assert_still(&window, &screen, false, "Enter released");
+}
+
+/// Presses on cell (10, 3) and drags to (12, 3) without releasing.
+fn hold_a_stroke(window: &mut Window) -> Pos2 {
+    let (from, to) = (cell_center(window, 10, 3), cell_center(window, 12, 3));
+    send(
+        window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
     );
+    to
+}
+
+#[test]
+fn escape_during_a_stroke_brings_the_motion_back() {
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    let to = hold_a_stroke(&mut window);
+    assert_still(&window, &screen, true, "held");
+    window.key_press(Key::Escape);
+    window.run();
+    assert_still(&window, &screen, false, "escaped");
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_still(&window, &screen, false, "released");
+}
+
+#[test]
+fn undo_during_a_stroke_brings_the_motion_back() {
+    use asciitect_app::shortcuts::Action;
+    let (mut window, screen) = screen_on(waved_drawing(vec![rows_wave()]));
+    let to = hold_a_stroke(&mut window);
+    assert_still(&window, &screen, true, "held");
+    window.state_mut().perform(Action::Undo);
+    window.run();
+    assert_still(&window, &screen, false, "undone");
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_still(&window, &screen, false, "released");
 }
