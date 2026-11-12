@@ -57,7 +57,7 @@ pub enum Unit {
     Plain,
     /// Degrees of a turn.
     Degrees,
-    /// Hundredths, shown as a percentage.
+    /// Whole percents (50 is 50 %).
     Percent,
     /// Hundredths, shown as a decimal number (100 is 1.00).
     Hundredths,

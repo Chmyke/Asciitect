@@ -736,3 +736,36 @@ fn a_motion_cache_never_keeps_a_grid_that_holds_a_trail() {
         );
     }
 }
+
+#[test]
+fn a_motion_cache_reads_the_trails_of_a_group_as_no_cache_does() {
+    // Trails on the group: each layer of it reads the group's earlier frames through its own
+    // stack (its effects, then the group's), kept apart in the cache.
+    let mut d = doc(10, 4, 12);
+    d.add_layer("top");
+    d.add_layer("group");
+    group(&mut d, 2, &[0, 1]);
+    for layer in 0..2 {
+        pattern(&mut d, layer, layer);
+    }
+    put(&mut d, 0, vec![scatter(40, 3)]);
+    put(&mut d, 2, vec![wave(2, 4, 100), trails(8)]);
+    let cache = MotionCache::default();
+    let before = shown_builds();
+    let cached: Vec<_> = (0..12)
+        .map(|frame| d.strata_rect_cached(frame, whole(&d), &cache).unwrap())
+        .collect();
+    assert_eq!(
+        shown_builds() - before,
+        2 * 12,
+        "one per layer of the group and frame"
+    );
+    for (frame, strata) in cached.iter().enumerate() {
+        assert_eq!(
+            *strata,
+            d.strata_rect(frame, whole(&d), None).unwrap(),
+            "frame {frame}"
+        );
+    }
+    assert!(cache.len() <= 2 * 9, "{}", cache.len());
+}

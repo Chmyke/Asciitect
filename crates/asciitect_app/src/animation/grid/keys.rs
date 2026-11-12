@@ -88,7 +88,8 @@ fn effect_names(doc: &Document, layer: usize, track: TrackId) -> Option<(String,
     Some((live.effect.decl().name.to_string(), param.key().to_string()))
 }
 
-/// Whether the keys of `track` have curves: a property of the pose, or a number setting that blends (not a held one).
+/// Whether the keys of `track` have curves: a property of the pose, or a number setting that
+/// blends (not a held one).
 fn has_curves(doc: &Document, layer: usize, track: TrackId) -> bool {
     match track {
         TrackId::Pose(_) => true,

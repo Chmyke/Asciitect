@@ -6,8 +6,8 @@
 //! the declaration, a `value` line (only when it is not the default) before the `key` lines, keys
 //! on strictly increasing images; a curve is one of the five presets, always `hold` for a held
 //! setting (`Param::is_held`: anything but a number that blends). Reading brings a value within
-//! its setting (`Param::fit`) and reads any curve of such a setting as `hold`; a key past the last image is refused by the reader of the
-//! timeline, as the keys of the motion are.
+//! its setting (`Param::fit`) and reads any curve of such a setting as `hold`; a key past the
+//! last image is refused by the reader of the timeline, as the keys of the motion are.
 
 use std::fmt::Write as _;
 

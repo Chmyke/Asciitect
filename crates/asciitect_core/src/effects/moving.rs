@@ -108,6 +108,7 @@ fn scatter_shift(settings: &Settings, x: i32, y: i32) -> (i32, i32) {
     let fy = i64::from(draw(seed, x, y, 0, SCATTER_Y));
     // One fraction from 1 to 1000 thousandths, along one axis, in the chosen direction.
     let along = |f: i64, sign: i64| {
+        // Equal to `max(|f|, 1)` in integers (|f| <= 1000); kept in the spec's form.
         let m = 1 + f.abs() * 999 / 1000;
         scaled(sign * m * distance * amount, 100_000)
     };

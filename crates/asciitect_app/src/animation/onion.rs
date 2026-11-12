@@ -135,6 +135,57 @@ mod tests {
     }
 
     #[test]
+    fn the_onion_skin_of_a_moving_drawing_is_the_one_of_its_flattened_frames() {
+        use asciitect_core::LiveEffect;
+        use asciitect_core::effects::{Effect, ParamValue, at};
+        let font = tall_font();
+        let glyph = font.by_char('#').unwrap();
+        let mut doc = Document::new(9, 5, font.clone()).unwrap();
+        let mut flat = Document::new(9, 5, font).unwrap();
+        for _ in 1..5 {
+            doc.add_frame(100);
+            flat.add_frame(100);
+        }
+        for frame in 0..5 {
+            for x in 0..9 {
+                let cell = Cell {
+                    ink: Some(Ink {
+                        glyph,
+                        fg: ColorId(1),
+                    }),
+                    bg: (x % 3 == 0).then_some(ColorId(2)),
+                };
+                doc.cel_mut(0, frame)
+                    .unwrap()
+                    .set(x, (x + frame as i32) % 5, cell);
+            }
+        }
+        let mut scatter = LiveEffect::new(Effect::Scatter);
+        assert!(scatter.set(at::scatter::DISTANCE, None, ParamValue::Number(2)));
+        let mut trails = LiveEffect::new(Effect::Trails);
+        assert!(trails.set(at::trails::LENGTH, None, ParamValue::Number(2)));
+        doc.layer_mut(0).unwrap().motion.effects =
+            vec![LiveEffect::new(Effect::Wave), scatter, trails];
+        for frame in 0..5 {
+            *flat.cel_mut(0, frame).unwrap() = doc.flatten(frame).unwrap();
+        }
+        assert!((0..5).any(|f| doc.flatten(f) != Some(doc.cel(0, f).unwrap().clone())));
+        let span = OnionSpan {
+            before: 2,
+            after: 2,
+        };
+        for frame in 0..5 {
+            for step in [1, 3] {
+                assert_eq!(
+                    onion_image(&doc, frame, CellShape::Native, step, span, None),
+                    onion_image(&flat, frame, CellShape::Native, step, span, None),
+                    "frame {frame}, step {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn each_farther_frame_is_clearly_paler() {
         for pair in ALPHAS.windows(2) {
             assert!(
