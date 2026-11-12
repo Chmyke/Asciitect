@@ -193,7 +193,9 @@ Elles l'emportent sur les formules en mots des sections précédentes. Dans les 
 l'indice de l'image **à partir de 0** (la première image vaut 0), comme dans le code.
 
 - **Tirage** : la fonction prend `(graine, x, y, pas, canal)` ; le canal sépare les tirages d'une
-  même case (0 pour l'horizontale, 1 pour la verticale). Elle rend une fraction en millièmes, de
+  même case et deux effets : Jitter tire sur 0 (horizontale) et 1 (verticale), Scatter sur 2
+  (horizontale) et 3 (verticale), pour qu'avec la même graine ils ne poussent pas les cases de la
+  même façon. Elle rend une fraction en millièmes, de
   -1000 à 1000. Un déplacement vaut toujours `arrondi(fraction x étendue / 1000)`, l'étendue étant
   le réglage du moment (Amount de Jitter, Distance x Amount / 100 de Scatter). Animer un réglage
   nombre ne refait donc jamais de tirage : les cases glissent, sans saut. Arrondi : au plus proche,
@@ -208,7 +210,8 @@ l'indice de l'image **à partir de 0** (la première image vaut 0), comme dans l
 - **Jitter** : pas `f / Hold` (division entière, Hold du moment). Positions données au tirage :
   `(0, 0)` pour Layer, `(0, y)` pour Rows, `(x, y)` pour Cells. La fraction tient pendant le pas ;
   elle est multipliée par l'Amount du moment.
-- **Scatter** : pas 0 toujours. All : les deux fractions, tirées à part (un carré, pas un disque).
+- **Scatter** : pas 0 toujours, canaux 2 et 3. All : les deux fractions, tirées à part (un carré,
+  pas un disque).
   Up, Down, Left, Right : une seule fraction, ramenée à 1 à 1000 millièmes dans le sens choisi,
   l'autre axe à zéro (ligne droite). Changer Direction ou Seed en cours d'animation fait sauter les
   cases : c'est un palier, assumé.

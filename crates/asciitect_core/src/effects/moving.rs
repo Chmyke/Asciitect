@@ -95,12 +95,17 @@ fn jitter_shift(settings: &Settings, frame: usize, x: i32, y: i32) -> (i32, i32)
     (dx, dy)
 }
 
+/// The draw channels of Scatter. WHY not Jitter's 0 and 1: Jitter by cells at step 0 draws at
+/// the same positions, so with one seed the two effects would push every cell the same way.
+const SCATTER_X: u8 = 2;
+const SCATTER_Y: u8 = 3;
+
 fn scatter_shift(settings: &Settings, x: i32, y: i32) -> (i32, i32) {
     let amount = number(settings, at::scatter::AMOUNT);
     let distance = number(settings, at::scatter::DISTANCE);
     let seed = number(settings, at::scatter::SEED) as u32;
-    let fx = i64::from(draw(seed, x, y, 0, 0));
-    let fy = i64::from(draw(seed, x, y, 0, 1));
+    let fx = i64::from(draw(seed, x, y, 0, SCATTER_X));
+    let fy = i64::from(draw(seed, x, y, 0, SCATTER_Y));
     // One fraction from 1 to 1000 thousandths, along one axis, in the chosen direction.
     let along = |f: i64, sign: i64| {
         let m = 1 + f.abs() * 999 / 1000;

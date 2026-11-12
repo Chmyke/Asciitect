@@ -225,12 +225,34 @@ fn scatter(amount: i32, distance: i32, direction: i32, seed: i32, g: &Grid) -> G
     moved(Effect::Scatter, &s, 0, 0, g)
 }
 
+/// The draw channels of Scatter, apart from Jitter's 0 and 1 (spec, "Tirage").
+const SCATTER_X: u8 = 2;
+const SCATTER_Y: u8 = 3;
+
+#[test]
+fn jitter_and_scatter_with_one_seed_do_not_push_cells_the_same_way() {
+    // WHY: Jitter Cells at step 0 and Scatter All draw at the same positions; on the same
+    // channels, Amount 3 and Distance 3 at 100 % would give the very same shifts.
+    let n = 8;
+    let mut full = Grid::new(n, n);
+    for y in 0..n as i32 {
+        for x in 0..n as i32 {
+            full.set(x, y, letter(char::from(b'a' + ((y * 8 + x) % 26) as u8)));
+        }
+    }
+    for seed in [0, 7, 999] {
+        let jittered = jitter_seeded(2, 3, 1, seed, 0, &full);
+        let scattered = scatter(100, 3, 0, seed, &full);
+        assert_ne!(rows(&jittered), rows(&scattered), "seed {seed}");
+    }
+}
+
 #[test]
 fn a_scatter_moves_each_cell_along_a_straight_line() {
     let origin = (30, 30);
     let g = single(61, 61, origin);
-    let fx = i64::from(draw(0, origin.0, origin.1, 0, 0));
-    let fy = i64::from(draw(0, origin.0, origin.1, 0, 1));
+    let fx = i64::from(draw(0, origin.0, origin.1, 0, SCATTER_X));
+    let fy = i64::from(draw(0, origin.0, origin.1, 0, SCATTER_Y));
     let mut previous: (i32, i32) = (0, 0);
     for amount in [0, 25, 50, 75, 100] {
         let a = i64::from(amount);
@@ -296,8 +318,8 @@ fn of_two_cells_landing_on_one_the_lower_then_righter_origin_wins() {
         let mut landed = std::collections::HashMap::new();
         for y in 0..n as i32 {
             for x in 0..n as i32 {
-                let fx = i64::from(draw(seed as u32, x, y, 0, 0));
-                let fy = i64::from(draw(seed as u32, x, y, 0, 1));
+                let fx = i64::from(draw(seed as u32, x, y, 0, SCATTER_X));
+                let fy = i64::from(draw(seed as u32, x, y, 0, SCATTER_Y));
                 let dest = (
                     x + scaled(fx * i64::from(distance) * i64::from(amount), 100_000),
                     y + scaled(fy * i64::from(distance) * i64::from(amount), 100_000),
@@ -462,8 +484,10 @@ const GOLDEN_WAVE: [&str; 6] = [
 const GOLDEN_JITTER: [&str; 6] = [
     "..i.kf..", "..z..gvn", "sA..tB.x", "j.IJ..mD", ".H.RLUVF", "...S....",
 ];
+// Recaptured once at the final review, when Scatter moved to draw channels 2 and 3 (before
+// any release); frozen from then on.
 const GOLDEN_SCATTER: [&str; 6] = [
-    "B.uzp...", "bl.dr.Cg", ".H.E.LTw", "I.DJn...", "..GM.F..", "..y....K",
+    "..E.jue.", ".ac.l.J.", ".sbM..p.", "....P.h.", ".OG.R..x", "........",
 ];
 
 /// Expected scatter offset on the chosen axis for the draw `f`, recomputed from the rule.
@@ -480,8 +504,8 @@ fn scatter_directions_use_one_stretched_fraction_on_their_own_axis() {
         let sign: i64 = if dir == 1 || dir == 3 { -1 } else { 1 };
         let vertical = dir <= 2;
         let pick = |seed: u32, origin: (i32, i32)| {
-            let fx = i64::from(draw(seed, origin.0, origin.1, 0, 0));
-            let fy = i64::from(draw(seed, origin.0, origin.1, 0, 1));
+            let fx = i64::from(draw(seed, origin.0, origin.1, 0, SCATTER_X));
+            let fy = i64::from(draw(seed, origin.0, origin.1, 0, SCATTER_Y));
             if vertical { (fy, fx) } else { (fx, fy) }
         };
         // A seed and a cell where a swap of the two draws would give another offset (a flipped
@@ -622,8 +646,8 @@ fn empty_cells_never_move_nor_overwrite() {
     // Distance 3, Amount 100: reach is 3 cells.
     let dest = |seed: u32, x: i32, y: i32| {
         (
-            x + scaled(i64::from(draw(seed, x, y, 0, 0)) * 300, 100_000),
-            y + scaled(i64::from(draw(seed, x, y, 0, 1)) * 300, 100_000),
+            x + scaled(i64::from(draw(seed, x, y, 0, SCATTER_X)) * 300, 100_000),
+            y + scaled(i64::from(draw(seed, x, y, 0, SCATTER_Y)) * 300, 100_000),
         )
     };
     let all: Vec<(i32, i32)> = (0..n as i32)
