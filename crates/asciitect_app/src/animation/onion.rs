@@ -1,5 +1,5 @@
 //! Onion skin is a disposable overlay, never part of the document or export.
-use asciitect_core::effects::MotionCache;
+use asciitect_core::effects::{MAX_ONION_SPAN, MotionCache};
 use asciitect_core::{CellRect, CellShape, Document};
 use asciitect_render::{Image, render_reduced_cached};
 
@@ -12,8 +12,9 @@ pub struct OnionSpan {
 
 impl OnionSpan {
     /// The most frames the onion skin shows on either side: farther ones would be too faint
-    /// to read, each step being paler than the one before.
-    pub const MAX: u8 = 5;
+    /// to read, each step being paler than the one before. The motion cache keeps what the
+    /// frames this far read (`MAX_ONION_SPAN`, which sets it).
+    pub const MAX: u8 = MAX_ONION_SPAN as u8;
 }
 
 impl Default for OnionSpan {

@@ -58,10 +58,14 @@ pub fn shown<'a>(
 /// The longest trail a Trails reads, in frames.
 const LONGEST_TRAIL: usize = 8;
 
+/// The most frames an onion skin shows on either side of the current one: the program's
+/// `OnionSpan::MAX` is this number, so that a `MotionCache` keeps what its frames read.
+pub const MAX_ONION_SPAN: usize = 5;
+
 /// How far from the last frame asked a `MotionCache` keeps grids, on either side: what the
-/// Trails of a frame read, from any of the frames the onion skin shows around it (five on either
-/// side), so that the canvas and its onion skin, read back and forth, find them again.
-const REACH: usize = LONGEST_TRAIL + 5;
+/// Trails of a frame read, from any of the frames the onion skin shows around it, so that the
+/// canvas and its onion skin, read back and forth, find them again.
+const REACH: usize = LONGEST_TRAIL + MAX_ONION_SPAN;
 
 /// Which stack a grid of a `MotionCache` was read through: the caller's name for it (the
 /// composition names it by the layer and the group it stops under), the length of the part of
