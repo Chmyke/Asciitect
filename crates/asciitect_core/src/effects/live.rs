@@ -354,6 +354,21 @@ mod tests {
     }
 
     #[test]
+    fn a_keyed_wavelength_holds_its_last_key() {
+        // WHY: an integer wavelength that followed a curve would make the lower rows jump at
+        // each whole step; held, it changes only on its keys.
+        let mut wave = LiveEffect::new(Effect::Wave);
+        let wavelength = crate::effects::at::wave::WAVELENGTH;
+        assert!(wave.put_key(wavelength, number_key(0, 12, Ease::LINEAR)));
+        assert!(wave.put_key(wavelength, number_key(10, 40, Ease::LINEAR)));
+        assert!(wave.params[wavelength].keys.iter().all(|k| k.ease == Ease::Hold));
+        let shown: Vec<_> = [0, 1, 5, 9, 10, 15]
+            .map(|f| wave.value_at(wavelength, f))
+            .to_vec();
+        assert_eq!(shown, [12, 12, 12, 12, 40, 40].map(ParamValue::Number));
+    }
+
+    #[test]
     fn a_colour_and_a_glyph_hold_until_the_next_key() {
         let mut replace = LiveEffect::new(Effect::ReplaceColor);
         assert!(replace.set(0, Some(0), ParamValue::Color(ColorId(1))));

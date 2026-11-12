@@ -473,7 +473,7 @@ static WAVE: [Param; 4] = [
         step: 1,
         default: 12,
         unit: Unit::Plain,
-        held: false,
+        held: true,
     },
     Param::Number {
         key: Label::Effect(EffectText::Speed),
@@ -1036,7 +1036,7 @@ mod tests {
         );
         assert_eq!(
             number(Effect::Wave, at::wave::WAVELENGTH),
-            (2, 200, 1, 12, Plain, false)
+            (2, 200, 1, 12, Plain, true)
         );
         assert_eq!(
             number(Effect::Wave, at::wave::SPEED),

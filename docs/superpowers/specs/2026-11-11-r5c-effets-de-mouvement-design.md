@@ -71,7 +71,7 @@ lecture.
 |---|---|---|---|
 | Direction | Rows, Columns | Rows | Rows : chaque ligne glisse à gauche ou à droite ; Columns : chaque colonne monte ou descend |
 | Amplitude | 0 à 16 cases | 2 | écart le plus grand |
-| Wavelength | 2 à 200 cases | 12 | longueur d'une ondulation |
+| Wavelength | 2 à 200 cases | 12 | longueur d'une ondulation ; animée par paliers (elle change à chaque clé, sans courbe) |
 | Speed | -400 à 400 centièmes de case par image | 50 | avance de l'onde ; 0 la fige, négatif l'inverse |
 
 **Jitter**
@@ -308,3 +308,4 @@ Wave et Jitter, puis Scatter, puis Trails, chacun vérifié avant le suivant, un
 | Format 8 seulement quand un effet de mouvement est là | message clair pour une ancienne version, anciens fichiers inchangés | garder 7 et compter sur le refus de l'id inconnu |
 | Calcul tout en entiers, tirage gelé par test | même GIF partout et pour toujours | aucun retour souhaitable |
 | Liste Add effect en deux groupes titrés, pas encore pilotée au clavier | huit entrées se lisent mieux groupées ; la mise au clavier est un reste déjà noté pour trois listes | la traiter dans ce lot |
+| Wavelength animée par paliers, comme Hold, Length et Seed (décidé à la relecture finale) | une longueur d'onde entière qui suivrait une courbe ferait sauter les lignes du bas à chaque pas entier | passer `held` à faux dans la déclaration de Wave (rendus déjà enregistrés inchangés) |
