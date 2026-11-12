@@ -480,8 +480,8 @@ Remèdes, décidés seul dans le cadre donné par le contrôleur :
   traits ;
 - **trait sur un calque tenu immobile** : la toile ne refait que les cases écrites
   (`op::still_dirty`), les autres vues reçoivent toujours tout ; la pelure d'oignon attend le
-  relâcher pour se refaire en entier (le test `dirty.rs` qui demandait toute la toile dit
-  maintenant : les cases pour la toile, tout pour les autres vues).
+  relâcher pour se refaire en entier, sauf si sa portée, le calque en solo ou l'allure changent
+  pendant le geste (seconde relecture, plus bas).
 Pour les annuler : dans `Surface::sync`, passer `None` comme cache et prendre les changements de
 la pelure à chaque image ; dans `Session::record`, ne plus lire `still_dirty`.
 
@@ -509,6 +509,36 @@ Corrections de la relecture de toute la branche (registre du contrôleur) :
 - petites retouches : lignes trop longues, commentaire de `Unit::Percent`, commentaire sur
   `max(|f|, 1)` dans Scatter, test du cache sur un groupe portant Trails, test de la pelure d'oignon
   d'un dessin en mouvement contre ses images aplaties (le rendu réduit l'était déjà).
+
+Corrections de la seconde relecture (après le cache de la toile) :
+- **toile fausse après un clic bref** (important) : un appui et un relâcher entre deux mises à jour
+  de la toile (clic rapide, Entrée avec un outil d'un coup comme Fill, image lente dans le
+  navigateur) ne donnaient à la toile que les cases écrites, et elle ne voyait jamais le calque
+  tenu, donc ne se refaisait jamais en entier. Désormais `Session` retient le calque pour lequel
+  elle a resserré la salissure de la toile (`still_narrowed`) ; dès que ce calque n'est plus tenu
+  immobile, `take_dirty` rend tout, une seule fois, qu'une mise à jour ait eu lieu pendant le geste
+  ou non (relâcher, annulation, autre image). Le test `dirty.rs` (appui et relâcher sans mise à
+  jour) attend de nouveau toute la toile. Tests : `session.rs` (trois fins de geste, une seule
+  fois), `canvas.rs` (clics dans une seule image, Entrée avec Fill, trait coupé par une autre
+  image, trait annulé : la toile égale un rendu neuf) ;
+- **pelure d'oignon figée pendant tout le geste** : elle se refait si sa portée, le solo ou
+  l'allure changent pendant qu'un calque est tenu (test `canvas.rs`) ;
+- **mesures de la toile rattachées** : `canvas_timing.rs` tourne avec `verify.ps1 -Installer`, à
+  côté de la construction release du programme. Sur une exécution simple, il coûterait quelque
+  trois minutes de construction release après chaque modification (mesuré : 3 min 18 s après une
+  retouche du cœur). Les autres mesures chronométrées (`live_effects_timing.rs` et celles du cœur)
+  ne sont toujours rattachées nulle part ;
+- **portée de la pelure en une constante** : `OnionSpan::MAX` lit `MAX_ONION_SPAN` du cœur, que
+  `REACH` du cache ajoute au plus long sillage, au lieu de recopier 5 ;
+- commentaire en double retiré du banc (`files.mjs`).
+Pour annuler le premier point : retirer `still_narrowed` de `Session` (la toile se refait alors en
+entier seulement si elle a vu le calque tenu).
+`verify.ps1` PASS sur `e96651a` (dernier commit de code), 2026-11-12 : 3 475 tests Rust (22 ignorés),
+banc Edge de 57 scénarios et 505 contrôles. Scénario des 40 ms : lecture médiane 17,4 ms, trait sur
+le calque immobile au-dessus 27,2 ms, trait sur un calque en mouvement 20,8 ms. Les deux passages
+précédents ont échoué dans le banc sur d'autres scénarios (import TTF « picture still changing »,
+copie de secours, « Edge did not open a debugging port ») pendant qu'un autre banc Edge tournait sur
+la machine ; les contrôles des 40 ms y passaient.
 
 Fusion de `main` dans la branche : conflits dans le journal (l'entrée 0.1.23 de `main` reste telle
 quelle, celle du lot passe en tête en 0.1.24, `CHANGELOG.md` et `release_notes.rs` régénérés), dans
