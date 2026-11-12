@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.23 · 2026-11-12
+
+- **New** · Four motion effects join the stack: Wave, Jitter, Scatter and Trails. Your drawing ripples, shivers, flies apart or leaves a comet tail, and not a single cell gets hurt.
+- **New** · Like the look? Apply freezes any of them into your frames for good.
+
 ## 0.1.22 · 2026-11-08
 
 - **New** · Everything works from the keyboard now: arrows move a cell cursor, Enter draws, C then a typed character picks a glyph, and number keys pick colours and Shift+number the backgrounds.

@@ -8,6 +8,22 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
+        version: "0.1.23",
+        date: "2026-11-12",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Four motion effects join the stack: Wave, Jitter, Scatter and Trails. Your drawing ripples, shivers, flies apart or leaves a comet tail, and not a single cell gets hurt.",
+                fr: "Quatre effets de mouvement rejoignent la pile : Vague, Tremblement, Dispersion et Traînées. Le dessin ondule, frissonne, s'éparpille ou laisse un sillage de comète, sans qu'une seule case soit touchée.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Like the look? Apply freezes any of them into your frames for good.",
+                fr: "Le résultat vous plaît ? Appliquer le fige pour de bon dans vos images.",
+            },
+        ],
+    },
+    Release {
         version: "0.1.22",
         date: "2026-11-08",
         items: &[
