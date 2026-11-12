@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use super::Document;
-use crate::effects::{Chain, LiveEffect, shown};
+use crate::effects::{Chain, LiveEffect, MotionCache, shown, shown_cached};
 use crate::turn::turned_glyph;
 use crate::{Cell, CellGeometry, CellPoint, CellRect, Grid, Property, Turn};
 
@@ -337,8 +337,15 @@ impl Document {
     }
 
     /// The grid layer `layer` shows at frame `frame` through its stack and its groups' up to `top`
-    /// (not included), when a motion effect moves something there (`effects::shown`).
-    fn moved_below(&self, layer: usize, frame: usize, top: Option<usize>) -> Option<Arc<Grid>> {
+    /// (not included), when a motion effect moves something there (`effects::shown`); the
+    /// earlier frames its Trails read come from `cache` when there is one.
+    fn moved_below(
+        &self,
+        layer: usize,
+        frame: usize,
+        top: Option<usize>,
+        cache: Option<&MotionCache>,
+    ) -> Option<Arc<Grid>> {
         // A layer without a motion effect on keeps today's path, without collecting its stack.
         if !self
             .stack_below(layer, top)
@@ -348,7 +355,19 @@ impl Document {
         }
         let stack: Vec<&LiveEffect> = self.stack_below(layer, top).collect();
         let cel_at = |f: usize| self.cel(layer, f);
-        shown(&stack, frame, &cel_at, &self.palette, &self.font).map(Arc::new)
+        match cache {
+            Some(cache) => shown_cached(
+                &stack,
+                frame,
+                &cel_at,
+                &self.palette,
+                &self.font,
+                cache,
+                (layer, top),
+            ),
+            None => shown(&stack, frame, &cel_at, &self.palette, &self.font),
+        }
+        .map(Arc::new)
     }
 
     /// For a drawing of frame `frame` alone (`one_frame`): for each layer whose stack or its
@@ -383,7 +402,7 @@ impl Document {
                 emptied[l] = true;
             }
             let top = self.parent(chain[at]);
-            *baked = match self.moved_below(layer, frame, top) {
+            *baked = match self.moved_below(layer, frame, top, None) {
                 Some(grid) => Some((*grid).clone()),
                 // Nothing moves at this frame: the colour effects of the same stack.
                 None => {
@@ -438,7 +457,7 @@ impl Document {
             fading: None,
             fades_inside: false,
             effects: self.effects_only(layer, frame, only),
-            moved: self.moved_below(layer, frame, only.and_then(|only| self.parent(only))),
+            moved: self.moved_below(layer, frame, only.and_then(|only| self.parent(only)), None),
         }
     }
 
@@ -455,8 +474,15 @@ impl Document {
 
     /// Layer `layer` placed at frame `frame`, its groups counted up to `top` (not included);
     /// `None` when it shows nothing there: a group, or an opacity of 0. `still`, it is read
-    /// without its motion effects nor its groups'.
-    fn place(&self, layer: usize, frame: usize, top: Option<usize>, still: bool) -> Option<Placed> {
+    /// without its motion effects nor its groups'. `cache` as for `moved_below`.
+    fn place(
+        &self,
+        layer: usize,
+        frame: usize,
+        top: Option<usize>,
+        still: bool,
+        cache: Option<&MotionCache>,
+    ) -> Option<Placed> {
         if self.layers.get(layer)?.group.is_some() {
             return None;
         }
@@ -481,22 +507,27 @@ impl Document {
             moved: if still {
                 None
             } else {
-                self.moved_below(layer, frame, top)
+                self.moved_below(layer, frame, top, cache)
             },
         })
     }
 
     /// The visible layers of frame `frame`, top first, each with its poses and opacity there.
     pub(super) fn placed(&self, frame: usize) -> impl Iterator<Item = Placed> + '_ {
-        self.placed_with(frame, None)
+        self.placed_with(frame, None, None)
     }
 
     /// `placed`, layer `still` read without its motion effects (`placed_still`).
-    fn placed_with(&self, frame: usize, still: Option<usize>) -> impl Iterator<Item = Placed> + '_ {
+    fn placed_with<'s>(
+        &'s self,
+        frame: usize,
+        still: Option<usize>,
+        cache: Option<&'s MotionCache>,
+    ) -> impl Iterator<Item = Placed> + 's {
         (0..self.layers.len())
             .rev()
             .filter(|&layer| self.shown(layer))
-            .filter_map(move |layer| self.place(layer, frame, None, Some(layer) == still))
+            .filter_map(move |layer| self.place(layer, frame, None, Some(layer) == still, cache))
     }
 
     /// `placed`, or with `only`, that layer alone whatever its eye says; for a group, its
@@ -514,8 +545,19 @@ impl Document {
         only: Option<usize>,
         still: Option<usize>,
     ) -> Vec<Placed> {
+        self.placed_cached(frame, only, still, None)
+    }
+
+    /// `placed_still`, the earlier frames of the Trails read through `cache` when there is one.
+    fn placed_cached(
+        &self,
+        frame: usize,
+        only: Option<usize>,
+        still: Option<usize>,
+        cache: Option<&MotionCache>,
+    ) -> Vec<Placed> {
         let Some(only) = only else {
-            return self.placed_with(frame, still).collect();
+            return self.placed_with(frame, still, cache).collect();
         };
         let outer = self.parent(only);
         self.subtree(only)
@@ -527,7 +569,7 @@ impl Document {
                         .into_iter()
                         .all(|l| self.layers[l].visible)
             })
-            .filter_map(|layer| self.place(layer, frame, outer, Some(layer) == still))
+            .filter_map(|layer| self.place(layer, frame, outer, Some(layer) == still, cache))
             .collect()
     }
 
@@ -559,10 +601,33 @@ impl Document {
         only: Option<usize>,
         still: Option<usize>,
     ) -> Option<Vec<Stratum>> {
+        self.strata(frame, rect, only, still, None)
+    }
+
+    /// `strata_rect` of every layer, for a reader that goes through the frames one after another
+    /// (an export): the earlier frames the Trails read come from `cache`, which the caller keeps
+    /// from one frame to the next for this drawing as it is, and drops when it changes.
+    pub fn strata_rect_cached(
+        &self,
+        frame: usize,
+        rect: CellRect,
+        cache: &MotionCache,
+    ) -> Option<Vec<Stratum>> {
+        self.strata(frame, rect, None, None, Some(cache))
+    }
+
+    fn strata(
+        &self,
+        frame: usize,
+        rect: CellRect,
+        only: Option<usize>,
+        still: Option<usize>,
+        cache: Option<&MotionCache>,
+    ) -> Option<Vec<Stratum>> {
         if only.is_some_and(|layer| layer >= self.layers.len()) || !self.holds_rect(frame, rect) {
             return None;
         }
-        let placed = self.placed_still(frame, only, still);
+        let placed = self.placed_cached(frame, only, still, cache);
         let mut strata = Vec::new();
         let mut start = 0;
         // Layers merge when they fade as one: same opacity, same fading group, and nothing inside

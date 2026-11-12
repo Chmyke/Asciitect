@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use asciitect_core::Document;
-use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
+use asciitect_core::effects::MotionCache;
+use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame_cached};
 use asciitect_text::{ErrorText, GifDefect};
 
 use crate::job::{Job, Progress, Step};
@@ -158,6 +159,9 @@ pub fn export_gif(doc: &Document, options: GifOptions) -> Result<GifExport, GifE
 /// Dropping the job cancels it.
 pub struct GifJob {
     doc: Arc<Document>,
+    /// The grids the Trails read at earlier frames, kept from one image to the next: each pass
+    /// goes through the frames in order, so each moving layer is evaluated once per image.
+    motion: MotionCache,
     options: GifOptions,
     width: u16,
     height: u16,
@@ -207,6 +211,7 @@ impl GifJob {
         let steps = u32::try_from(2 * doc.frames().len() + 1).unwrap_or(u32::MAX);
         Ok(Self {
             doc,
+            motion: MotionCache::default(),
             options,
             width,
             height,
@@ -230,7 +235,7 @@ impl GifJob {
         let write_cost = WRITE_PER_DRAWN_PIXEL * drawn + scaled;
         match &mut self.state {
             State::Scan(scan) => {
-                let image = render(&self.doc, scan.next)?;
+                let image = render(&self.doc, scan.next, &self.motion)?;
                 let cost = image_pixels(&image);
                 scan.transparent |= image
                     .rgba
@@ -302,7 +307,7 @@ impl GifJob {
                     });
                 }
                 let source = &self.doc.frames()[encode.next];
-                let image = render(&self.doc, encode.next)?;
+                let image = render(&self.doc, encode.next, &self.motion)?;
                 let mut cost = image_pixels(&image);
                 if encode.pending.as_ref().is_some_and(|p| p != &image) {
                     let current = encode
@@ -394,8 +399,8 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
     Ok((width as u16, height as u16))
 }
 
-fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
-    render_frame(doc, index, 1).map_err(render_error)
+fn render(doc: &Document, index: usize, motion: &MotionCache) -> Result<Image, GifError> {
+    render_frame_cached(doc, index, 1, motion).map_err(render_error)
 }
 
 /// A frame that cannot be allocated is the user's to solve; any other failure of a frame the

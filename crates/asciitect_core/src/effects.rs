@@ -21,9 +21,9 @@ pub use chain::Chain;
 pub use chain::chain_builds;
 pub use live::{LiveEffect, MAX_EFFECTS};
 pub use moving::{moved, stays};
-pub use stack::shown;
 #[cfg(any(test, feature = "testing"))]
 pub use stack::shown_builds;
+pub use stack::{MotionCache, shown, shown_cached};
 pub use trails::trailed;
 
 use crate::nearest::{Nearest, from_oklch, oklch};

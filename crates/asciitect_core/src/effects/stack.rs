@@ -6,11 +6,17 @@
 //! cells because a colour effect does not look at positions. Trails at index `i` reads, for each
 //! age `k`, the stack `stack[..i]` at frame `f - k` with its own Trails skipped, so two Trails
 //! never feed each other in the past and one Trails costs at most `1 + Length` evaluations.
-//! Nothing is cached between calls.
+//! Nothing is cached between calls, unless the caller hands a `MotionCache` (`shown_cached`):
+//! then those earlier grids come from it, so frames read in order cost one evaluation each.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::{Font, Grid, Palette};
 
-use super::{Chain, Effect, LiveEffect, ParamValue, at, moved, stays, trailed};
+use super::trails::trailed_over;
+use super::{Chain, Effect, LiveEffect, ParamValue, at, moved, stays};
 
 #[cfg(any(test, feature = "testing"))]
 thread_local! {
@@ -49,6 +55,66 @@ pub fn shown<'a>(
     evaluate(stack, frame, cel_at, palette, font, false)
 }
 
+/// The longest trail a Trails reads, in frames: how far back a `MotionCache` keeps grids.
+const LONGEST_TRAIL: usize = 8;
+
+/// Which stack a grid of a `MotionCache` was read through: the caller's name for it (the
+/// composition names it by the layer and the group it stops under), the length of the part of
+/// it read (the effects before a Trails) and the frame.
+type CacheKey = ((usize, Option<usize>), usize, usize);
+
+/// The grids that the effects before a Trails showed at recent frames, kept between calls to
+/// `shown_cached` by whoever reads a drawing frame after frame (an export), so that a Trails
+/// reads each earlier frame from here instead of evaluating it again. It holds the frames a
+/// Trails can still read from the last one asked (`LONGEST_TRAIL` back), nothing older.
+/// INVARIANT: one cache serves one drawing as it is; the caller drops it when the drawing
+/// changes. It is never kept in `Document`.
+#[derive(Debug, Default)]
+pub struct MotionCache {
+    grids: RefCell<HashMap<CacheKey, Arc<Grid>>>,
+}
+
+impl MotionCache {
+    /// How many grids are kept.
+    pub fn len(&self) -> usize {
+        self.grids.borrow().len()
+    }
+
+    /// Whether no grid is kept.
+    pub fn is_empty(&self) -> bool {
+        self.grids.borrow().is_empty()
+    }
+}
+
+/// `shown`, the earlier frames of its Trails read from and kept in `cache` under the name `id`
+/// the caller gives this stack (the same stack over the same drawings for the same `id`).
+pub fn shown_cached<'a>(
+    stack: &[&LiveEffect],
+    frame: usize,
+    cel_at: &dyn Fn(usize) -> Option<&'a Grid>,
+    palette: &Palette,
+    font: &Font,
+    cache: &MotionCache,
+    id: (usize, Option<usize>),
+) -> Option<Grid> {
+    if !stack.iter().any(|live| moving(live, frame)) {
+        return None;
+    }
+    cache
+        .grids
+        .borrow_mut()
+        .retain(|&(_, _, at), _| at <= frame && at + LONGEST_TRAIL >= frame);
+    evaluate_with(
+        stack,
+        frame,
+        cel_at,
+        palette,
+        font,
+        false,
+        Some((cache, id)),
+    )
+}
+
 /// `stack` read top to bottom over the drawing of `frame`; with `past`, the Trails are skipped.
 fn evaluate<'a>(
     stack: &[&LiveEffect],
@@ -57,6 +123,42 @@ fn evaluate<'a>(
     palette: &Palette,
     font: &Font,
     past: bool,
+) -> Option<Grid> {
+    evaluate_with(stack, frame, cel_at, palette, font, past, None)
+}
+
+/// What a Trails reads of frame `at`: `stack` (the effects before it) at that frame, its
+/// Trails skipped, from `cache` when it holds it (and kept there once read).
+fn earlier<'a>(
+    stack: &[&LiveEffect],
+    at: usize,
+    cel_at: &dyn Fn(usize) -> Option<&'a Grid>,
+    palette: &Palette,
+    font: &Font,
+    cache: Option<(&MotionCache, (usize, Option<usize>))>,
+) -> Option<Arc<Grid>> {
+    let Some((cache, id)) = cache else {
+        return evaluate(stack, at, cel_at, palette, font, true).map(Arc::new);
+    };
+    let key = (id, stack.len(), at);
+    if let Some(grid) = cache.grids.borrow().get(&key) {
+        return Some(Arc::clone(grid));
+    }
+    let grid = Arc::new(evaluate(stack, at, cel_at, palette, font, true)?);
+    cache.grids.borrow_mut().insert(key, Arc::clone(&grid));
+    Some(grid)
+}
+
+/// `evaluate`, the earlier frames of its Trails read through `cache` when there is one.
+#[allow(clippy::too_many_arguments)]
+fn evaluate_with<'a>(
+    stack: &[&LiveEffect],
+    frame: usize,
+    cel_at: &dyn Fn(usize) -> Option<&'a Grid>,
+    palette: &Palette,
+    font: &Font,
+    past: bool,
+    cache: Option<(&MotionCache, (usize, Option<usize>))>,
 ) -> Option<Grid> {
     #[cfg(any(test, feature = "testing"))]
     SHOWN.with(|count| count.set(count.get() + 1));
@@ -81,17 +183,30 @@ fn evaluate<'a>(
                 Some(ParamValue::Number(n)) => n.max(0) as usize,
                 _ => 0,
             };
-            let mut earlier = Vec::with_capacity(length.min(frame));
+            // The grid so far is what the past reads of this frame when no Trails made it:
+            // kept, the next frame's Trails read it instead of evaluating it again.
+            if let Some((cache, id)) = cache
+                && !past
+                && !stack[..i]
+                    .iter()
+                    .any(|l| l.on && l.effect == Effect::Trails)
+            {
+                cache
+                    .grids
+                    .borrow_mut()
+                    .insert((id, i, frame), Arc::new(grid.clone()));
+            }
+            let mut before: Vec<Arc<Grid>> = Vec::with_capacity(length.min(frame));
             for k in 1..=length.min(frame) {
                 // A drawing missing or of another size ends the trail there.
-                match evaluate(&stack[..i], frame - k, cel_at, palette, font, true) {
+                match earlier(&stack[..i], frame - k, cel_at, palette, font, cache) {
                     Some(old) if (old.cols(), old.rows()) == (grid.cols(), grid.rows()) => {
-                        earlier.push(old);
+                        before.push(old);
                     }
                     _ => break,
                 }
             }
-            trailed(&grid, &earlier, &settings)
+            trailed_over(&grid, &before, &settings)
         } else {
             moved(live.effect, &settings, frame, live.travel(frame), &grid)
         };
@@ -116,4 +231,18 @@ fn coloured(
     }
     let cells = grid.cells().iter().map(|&cell| chain.apply(cell)).collect();
     Grid::from_cells(grid.cols(), grid.rows(), cells)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::Param;
+
+    #[test]
+    fn the_cache_reaches_as_far_back_as_the_longest_trail() {
+        let Param::Number { max, .. } = Effect::Trails.decl().params[at::trails::LENGTH] else {
+            panic!("Length is a number");
+        };
+        assert_eq!(max as usize, LONGEST_TRAIL);
+    }
 }

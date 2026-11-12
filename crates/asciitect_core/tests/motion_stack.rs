@@ -2,7 +2,7 @@
 //! into the grid of a layer, which every reader of a composition shows.
 
 use asciitect_core::effects::{
-    Effect, EffectContext, ParamValue, apply_cell, at, moved, shown_builds, trailed,
+    Effect, EffectContext, MotionCache, ParamValue, apply_cell, at, moved, shown_builds, trailed,
 };
 use asciitect_core::{
     Anchor, Cell, CellRect, ColorId, Document, Font, GlyphId, Grid, Group, Ink, LiveEffect,
@@ -665,5 +665,74 @@ fn one_frame_shows_what_the_frame_shows() {
         for layer in [1, 2, 3, 4] {
             assert!(one.layers()[layer].motion.effects.is_empty(), "{layer}");
         }
+    }
+}
+
+/// Two layers with Trails over moving effects, as an export reads them frame after frame.
+fn trailing() -> Document {
+    let mut d = doc(10, 4, 12);
+    d.add_layer("top");
+    for layer in 0..2 {
+        pattern(&mut d, layer, layer);
+    }
+    put(&mut d, 0, vec![wave(2, 4, 100), scatter(40, 3), trails(8)]);
+    put(&mut d, 1, vec![jitter(1), hue(60), trails(3)]);
+    d
+}
+
+#[test]
+fn a_motion_cache_evaluates_each_layer_once_per_frame_in_order() {
+    let d = trailing();
+    let cache = MotionCache::default();
+    let before = shown_builds();
+    let cached: Vec<_> = (0..12)
+        .map(|frame| d.strata_rect_cached(frame, whole(&d), &cache).unwrap())
+        .collect();
+    assert_eq!(
+        shown_builds() - before,
+        2 * 12,
+        "one per moving layer and frame"
+    );
+    for (frame, strata) in cached.iter().enumerate() {
+        assert_eq!(
+            *strata,
+            d.strata_rect(frame, whole(&d), None).unwrap(),
+            "frame {frame}"
+        );
+    }
+    // Only the frames a Trails can still read are kept: at most nine per stack.
+    assert!(cache.len() <= 2 * 9, "{}", cache.len());
+}
+
+#[test]
+fn a_motion_cache_read_out_of_order_gives_what_no_cache_gives() {
+    let d = trailing();
+    let cache = MotionCache::default();
+    for frame in [11, 0, 5, 6, 3, 11, 10, 2] {
+        assert_eq!(
+            d.strata_rect_cached(frame, whole(&d), &cache).unwrap(),
+            d.strata_rect(frame, whole(&d), None).unwrap(),
+            "frame {frame}"
+        );
+    }
+}
+
+#[test]
+fn a_motion_cache_never_keeps_a_grid_that_holds_a_trail() {
+    // The second Trails reads the wave alone at earlier frames, never the first Trails' grid.
+    let mut d = doc(10, 4, 12);
+    for frame in 0..12 {
+        d.cel_mut(0, frame)
+            .unwrap()
+            .set(frame as i32 % 10, frame as i32 % 4, letter('D', 3));
+    }
+    put(&mut d, 0, vec![wave(1, 4, 100), trails(1), trails(8)]);
+    let cache = MotionCache::default();
+    for frame in 0..12 {
+        assert_eq!(
+            d.strata_rect_cached(frame, whole(&d), &cache).unwrap(),
+            d.strata_rect(frame, whole(&d), None).unwrap(),
+            "frame {frame}"
+        );
     }
 }

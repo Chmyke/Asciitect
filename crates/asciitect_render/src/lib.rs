@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use asciitect_core::effects::MotionCache;
 use asciitect_core::{
     CellGeometry, CellRect, CellShape, Document, Font, Glyph, Grid, Palette, Rgb, Stratum,
 };
@@ -74,15 +75,40 @@ impl std::error::Error for RenderError {}
 /// Renders one frame with its visible layers merged, its cells in the shape of the drawing; a
 /// faded layer fades over the pixels below it.
 pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Result<Image, RenderError> {
-    let canvas = CellRect {
+    let strata = doc.strata_rect(frame, whole(doc), None);
+    render_strata(doc, strata, scale)
+}
+
+/// `render_frame` for a reader that goes through the frames in order (an export): the earlier
+/// frames the Trails read come from `cache`, kept by the caller for this drawing as it is.
+/// The same image as `render_frame`, byte for byte.
+pub fn render_frame_cached(
+    doc: &Document,
+    frame: usize,
+    scale: u32,
+    cache: &MotionCache,
+) -> Result<Image, RenderError> {
+    let strata = doc.strata_rect_cached(frame, whole(doc), cache);
+    render_strata(doc, strata, scale)
+}
+
+/// The whole canvas of `doc`.
+fn whole(doc: &Document) -> CellRect {
+    CellRect {
         x: 0,
         y: 0,
         w: doc.cols(),
         h: doc.rows(),
-    };
-    let strata = doc
-        .strata_rect(frame, canvas, None)
-        .ok_or(RenderError::NoSuchFrame)?;
+    }
+}
+
+/// The image of a whole frame's `strata`; `None` is a frame that does not exist.
+fn render_strata(
+    doc: &Document,
+    strata: Option<Vec<Stratum>>,
+    scale: u32,
+) -> Result<Image, RenderError> {
+    let strata = strata.ok_or(RenderError::NoSuchFrame)?;
     layered(strata, |grid| {
         render_grid(grid, &doc.font, doc.cell_shape(), &doc.palette, scale)
     })

@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
-use asciitect_core::effects::{Effect, ParamValue, at};
+use asciitect_core::effects::{Effect, MotionCache, ParamValue, at};
 use asciitect_core::{
     Cell, CellRect, ColorId, Document, Font, GlyphId, Group, Ink, LiveEffect, Palette, Property,
     Rgb, Value,
 };
 use asciitect_io::{GifOptions, GifPlayback, export_gif};
-use asciitect_render::{render_frame, render_grid, render_reduced_only, render_thumbnail};
+use asciitect_render::{
+    render_frame, render_frame_cached, render_grid, render_reduced_only, render_thumbnail,
+};
 
 const HASH: GlyphId = GlyphId(1);
 const AT: GlyphId = GlyphId(2);
@@ -176,6 +178,8 @@ fn motion_effects_render_the_same_everywhere() {
         h: doc.rows(),
     };
     let mut moved = false;
+    // The export's way: the frames in order, the Trails reading earlier frames from a cache.
+    let cache = MotionCache::default();
     for frame in 0..4 {
         let grid = doc.flatten(frame).unwrap();
         moved |= doc
@@ -191,6 +195,11 @@ fn motion_effects_render_the_same_everywhere() {
             "frame {frame}"
         );
         assert_eq!(rendered, render_frame(&flat, frame, 1).unwrap());
+        assert_eq!(
+            render_frame_cached(&doc, frame, 1, &cache).unwrap(),
+            rendered,
+            "frame {frame} read through a motion cache"
+        );
         assert_eq!(
             render_thumbnail(&doc, frame, (320, 200)).unwrap(),
             rendered,
