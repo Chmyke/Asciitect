@@ -330,9 +330,14 @@ impl Document {
 
     /// Whether a motion effect is switched on in the stack of layer `layer` or of its groups.
     pub fn moves(&self, layer: usize) -> bool {
+        self.moves_below(layer, None)
+    }
+
+    /// `moves`, the groups counted up to `top` (not included), as `stack_below` reads them.
+    fn moves_below(&self, layer: usize, top: Option<usize>) -> bool {
         layer < self.layers.len()
             && self
-                .stack_below(layer, None)
+                .stack_below(layer, top)
                 .any(|live| live.on && live.effect.moves())
     }
 
@@ -347,10 +352,7 @@ impl Document {
         cache: Option<&MotionCache>,
     ) -> Option<Arc<Grid>> {
         // A layer without a motion effect on keeps today's path, without collecting its stack.
-        if !self
-            .stack_below(layer, top)
-            .any(|live| live.on && live.effect.moves())
-        {
+        if !self.moves_below(layer, top) {
             return None;
         }
         let stack: Vec<&LiveEffect> = self.stack_below(layer, top).collect();
