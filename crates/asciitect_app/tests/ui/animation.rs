@@ -1955,6 +1955,43 @@ fn a_non_number_track_has_no_curve_menu() {
 }
 
 #[test]
+fn a_held_number_has_no_curve_menu() {
+    use asciitect_core::effects::{Effect, ParamValue};
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    let session = &mut w.state_mut().editor.session;
+    session.insert_frame(false).unwrap();
+    session.set_frame(0);
+    session.add_effect(Effect::Jitter).unwrap();
+    // Seed (3) is a held number, Amount (1) a number that blends.
+    for param in [3, 1] {
+        session.set_effect_param_animated(0, param, true).unwrap();
+        session
+            .set_effect_param(0, param, ParamValue::Number(5))
+            .unwrap();
+    }
+    w.run();
+    press(&mut w, "Layer 1 tracks");
+    let held = "Layer 1, Jitter: Seed key, frame 1";
+    w.get_by_label(held).click_secondary();
+    w.run();
+    assert!(query_menu_entry(&w, "Delete key").is_some());
+    for curve in ["Linear", "Ease in", "Hold"] {
+        assert!(query_menu_entry(&w, curve).is_none(), "Seed: {curve}");
+    }
+    w.key_press(Key::Escape);
+    w.run();
+    w.get_by_label("Layer 1, Jitter: Amount key, frame 1")
+        .click_secondary();
+    w.run();
+    assert!(
+        query_menu_entry(&w, "Linear").is_some(),
+        "a number that blends keeps its curve menu"
+    );
+}
+
+#[test]
 fn undo_unfolds_the_effect_track() {
     let mut app = App::new();
     app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);

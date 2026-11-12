@@ -124,9 +124,16 @@ impl EffectsPanel {
             .open_bool(&mut self.adding)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                for decl in registry() {
-                    if ui.button(decl.name.to_string()).clicked() {
-                        asked.push(Asked::Add(decl.effect));
+                // Two groups, each under a small grey title that is not an entry.
+                for (title, moving) in [
+                    (EffectText::GroupColour, false),
+                    (EffectText::GroupMotion, true),
+                ] {
+                    ui.label(RichText::new(title.show()).small().weak());
+                    for decl in registry().iter().filter(|d| d.effect.moves() == moving) {
+                        if ui.button(decl.name.to_string()).clicked() {
+                            asked.push(Asked::Add(decl.effect));
+                        }
                     }
                 }
             });

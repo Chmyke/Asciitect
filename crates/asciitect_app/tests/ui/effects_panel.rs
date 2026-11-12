@@ -75,7 +75,7 @@ fn redo(window: &mut Window) {
 }
 
 /// Clicks the button called `label`, the only one so.
-fn press(window: &mut Window, label: &str) {
+pub fn press(window: &mut Window, label: &str) {
     window.get_by_role_and_label(Role::Button, label).click();
     window.run();
 }
@@ -90,7 +90,7 @@ pub fn open_menu(window: &mut Window, effect: Effect) {
 
 /// The Apply entry of the open menu of a row: the one right under its Remove entry (the strip
 /// over the canvas has an Apply of its own).
-fn menu_apply(window: &Window) -> egui_kittest::Node<'_> {
+pub fn menu_apply(window: &Window) -> egui_kittest::Node<'_> {
     let remove = query_menu_entry(window, &EffectText::Remove.show())
         .expect("the menu is open")
         .rect();
@@ -408,7 +408,7 @@ fn the_whole_section_works_at_880_by_560() {
 }
 
 /// Unfolds the settings of the first effect of the stack that is `effect`.
-fn unfold(window: &mut Window, effect: Effect) {
+pub fn unfold(window: &mut Window, effect: Effect) {
     let label = EffectText::UnfoldSettings { name: name(effect) }
         .show()
         .to_string();
@@ -421,7 +421,7 @@ fn unfold(window: &mut Window, effect: Effect) {
 }
 
 /// The control called `label` that is not a name written beside it.
-fn control<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
+pub fn control<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
     let mut found: Vec<_> = window
         .query_all_by_label(label)
         .filter(|node| !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown))
@@ -431,7 +431,7 @@ fn control<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
 }
 
 /// The value box beside the slider called `label`.
-fn value_box<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
+pub fn value_box<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
     let slider = control(window, label).rect();
     window
         .query_all(By::new().role(Role::SpinButton))
@@ -461,7 +461,7 @@ fn diamond_label(window: &Window, param: &str) -> String {
 }
 
 /// Clicks the diamond of setting `param`.
-fn click_diamond(window: &mut Window, param: &str) {
+pub fn click_diamond(window: &mut Window, param: &str) {
     let label = diamond_label(window, param);
     press(window, &label);
 }
@@ -674,5 +674,327 @@ fn values_follow_the_current_frame() {
             "{frame}: {}",
             shown(&window)
         );
+    }
+}
+
+/// The four motion effects, in the order of the list.
+pub const MOTION: [Effect; 4] = [
+    Effect::Wave,
+    Effect::Jitter,
+    Effect::Scatter,
+    Effect::Trails,
+];
+
+/// The title of a group of the Add effect list, and the names of its effects, as the list reads.
+fn group_titles() -> (String, String) {
+    (
+        EffectText::GroupColour.show().to_string(),
+        EffectText::GroupMotion.show().to_string(),
+    )
+}
+
+#[test]
+fn add_effect_lists_two_titled_groups() {
+    let mut window = effects_tab();
+    press(&mut window, &EffectText::AddEffect.show());
+    let (colour, motion) = group_titles();
+    // Titles are labels, the effects are buttons, in the order the list reads.
+    let mut seen: Vec<(Role, String, f32)> = Vec::new();
+    let mut wanted: Vec<(Role, String)> = vec![(Role::Label, colour)];
+    wanted.extend(
+        registry()
+            .iter()
+            .take(4)
+            .map(|d| (Role::Button, d.name.to_string())),
+    );
+    wanted.push((Role::Label, motion));
+    wanted.extend(
+        registry()
+            .iter()
+            .skip(4)
+            .map(|d| (Role::Button, d.name.to_string())),
+    );
+    for node in window.query_all(By::new()) {
+        let ak = node.accesskit_node();
+        let Some(label) = ak.label().or_else(|| ak.value()) else {
+            continue;
+        };
+        if wanted
+            .iter()
+            .any(|(role, text)| *role == ak.role() && text == &label)
+        {
+            seen.push((ak.role(), label.to_string(), node.rect().top()));
+        }
+    }
+    let seen_names: Vec<(Role, String)> = seen.iter().map(|(r, t, _)| (*r, t.clone())).collect();
+    assert_eq!(seen_names, wanted, "the groups, in order");
+    assert!(
+        seen.windows(2).all(|pair| pair[0].2 < pair[1].2),
+        "and from top to bottom: {seen:?}"
+    );
+    let (colour, motion) = group_titles();
+    for title in [colour, motion] {
+        assert!(
+            query_menu_entry(&window, &title).is_none(),
+            "{title} is not an entry"
+        );
+    }
+    assert!(MOTION.iter().all(|effect| effect.moves()));
+    assert_eq!(registry().len(), 8);
+    menu_entry(&mut window, &name(Effect::Trails));
+    assert_eq!(kinds(&window), [Effect::Trails], "a motion effect is added");
+}
+
+/// Types `value` in the box beside the slider called `label`.
+pub fn type_number(window: &mut Window, label: &str, value: i32) {
+    value_box(window, label).focus();
+    window.run();
+    window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::A);
+    window.run();
+    window.event(Event::Text(value.to_string()));
+    window.run();
+    window.key_press(eframe::egui::Key::Enter);
+    window.run();
+}
+
+/// The rect of the list called `label`, when the choice is one (its options do not fit side by
+/// side), and the control to use otherwise: the button of `option`.
+fn choice_control(window: &Window, label: &str, option: &str) -> (Option<Rect>, Rect) {
+    let combo = window
+        .query_all_by_label(label)
+        .find(|node| node.accesskit_node().role() == Role::ComboBox)
+        .map(|node| node.rect());
+    (
+        combo,
+        control(window, if combo.is_some() { label } else { option }).rect(),
+    )
+}
+
+/// Scrolls the control of the choice called `label` into view, so that choosing moves nothing.
+pub fn show_choice(window: &mut Window, label: &str, option: &str) {
+    let (list, _) = choice_control(window, label, option);
+    let name = if list.is_some() { label } else { option };
+    control(window, name).scroll_to_me();
+    window.run();
+}
+
+/// Chooses `option` of the choice called `label`, whether its options stand side by side or in a
+/// list that opens.
+pub fn choose(window: &mut Window, label: &str, option: &str) {
+    show_choice(window, label, option);
+    let (list, _) = choice_control(window, label, option);
+    if let Some(list) = list {
+        control(window, label).click();
+        window.run();
+        window
+            .query_all_by_label(option)
+            .find(|node| list.x_range().contains(node.rect().center().x) && node.rect() != list)
+            .expect("the option in the open list")
+            .click();
+    } else {
+        control(window, option).click();
+    }
+    window.run();
+}
+
+/// A number setting: its place, its name, a value other than its default.
+pub type NumberSetting = (usize, String, i32);
+
+/// A choice: its place, its name, an option other than its default, and the option's text.
+pub type ChoiceSetting = (usize, String, u8, String);
+
+/// The first number setting and the first choice of `effect`: their places, their names, a value
+/// other than the default for the number and an option other than the default for the choice.
+pub fn a_number_and_a_choice(effect: Effect) -> (NumberSetting, ChoiceSetting) {
+    use asciitect_core::effects::Param;
+    let params = effect.decl().params;
+    let number = params
+        .iter()
+        .enumerate()
+        .find_map(|(at, param)| match param {
+            Param::Number {
+                key,
+                min,
+                max,
+                default,
+                ..
+            } => {
+                let other = if default < max {
+                    default + 1
+                } else {
+                    (default - 1).max(*min)
+                };
+                Some((at, key.to_string(), other))
+            }
+            _ => None,
+        })
+        .expect("a number");
+    let choice = params
+        .iter()
+        .enumerate()
+        .find_map(|(at, param)| match param {
+            Param::Choice {
+                key,
+                options,
+                default,
+            } => {
+                let other = if *default == 0 { 1 } else { 0 };
+                Some((
+                    at,
+                    key.to_string(),
+                    other,
+                    options[other as usize].to_string(),
+                ))
+            }
+            _ => None,
+        })
+        .expect("a choice");
+    (number, choice)
+}
+
+#[test]
+fn each_motion_effect_is_added_set_keyed_switched_off_and_applied_from_the_panel() {
+    use asciitect_core::effects::ParamValue;
+    for effect in MOTION {
+        let mut window = effects_tab();
+        let ((n, n_name, n_value), (c, c_name, c_value, c_option)) = a_number_and_a_choice(effect);
+        // Added from the list.
+        press(&mut window, &EffectText::AddEffect.show());
+        menu_entry(&mut window, &name(effect));
+        assert_eq!(kinds(&window), [effect], "{effect:?} added");
+        assert!(stack(&window)[0].on, "{effect:?} on");
+        unfold(&mut window, effect);
+        // A number and a choice set from the fields.
+        type_number(&mut window, &n_name, n_value);
+        assert_eq!(
+            stack(&window)[0].value_at(n, 0),
+            ParamValue::Number(n_value),
+            "{effect:?} {n_name}"
+        );
+        choose(&mut window, &c_name, &c_option);
+        assert_eq!(
+            stack(&window)[0].value_at(c, 0),
+            ParamValue::Choice(c_value),
+            "{effect:?} {c_name}"
+        );
+        // Keyed on two frames.
+        {
+            let session = &mut window.state_mut().editor.session;
+            session.insert_frame(false).unwrap();
+            session.set_frame(0);
+        }
+        window.run();
+        click_diamond(&mut window, &n_name);
+        assert!(stack(&window)[0].is_animated(n), "{effect:?} keyed");
+        assert!(stack(&window)[0].key(n, 0).is_some(), "{effect:?} key at 0");
+        window.state_mut().editor.session.set_frame(1);
+        window.run();
+        let later = n_value + 1;
+        type_number(&mut window, &n_name, later);
+        assert!(stack(&window)[0].key(n, 1).is_some(), "{effect:?} key at 1");
+        assert_eq!(
+            stack(&window)[0].value_at(n, 1),
+            ParamValue::Number(later),
+            "{effect:?} value at 1"
+        );
+        assert_eq!(
+            stack(&window)[0].value_at(n, 0),
+            ParamValue::Number(n_value),
+            "{effect:?} value at 0 kept"
+        );
+        // Switched off and on with the eye.
+        let hide = EffectText::HideEffect { name: name(effect) }
+            .show()
+            .to_string();
+        let show = EffectText::ShowEffect { name: name(effect) }
+            .show()
+            .to_string();
+        // The row may have scrolled away under its unfolded settings.
+        window
+            .get_by_role_and_label(Role::Button, &hide)
+            .scroll_to_me();
+        window.run();
+        press(&mut window, &hide);
+        assert!(!stack(&window)[0].on, "{effect:?} off");
+        press(&mut window, &show);
+        assert!(stack(&window)[0].on, "{effect:?} on again");
+        // Applied from its menu: gone from the stack, one undo step brings it back as it was.
+        let before = stack(&window);
+        open_menu(&mut window, effect);
+        menu_apply(&window).click();
+        window.run();
+        assert!(stack(&window).is_empty(), "{effect:?} applied");
+        undo(&mut window);
+        assert_eq!(stack(&window), before, "{effect:?} one step");
+    }
+}
+
+#[test]
+fn scatter_unfolded_scrolls_in_its_own_area_at_880_by_560() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    for effect in [Effect::Scatter] {
+        let mut window = effects_tab_at(size);
+        lay(&mut window, &[effect]);
+        unfold(&mut window, effect);
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let section_top = window.get_by_label(&tab(1)).rect().top();
+        assert_eq!(effect.decl().params.len(), 4);
+        let mut wanted = vec![
+            EffectText::HideEffect { name: name(effect) }
+                .show()
+                .to_string(),
+            EffectText::FoldSettings { name: name(effect) }
+                .show()
+                .to_string(),
+            EffectText::EffectMenu { name: name(effect) }
+                .show()
+                .to_string(),
+            EffectText::AddEffect.show().to_string(),
+        ];
+        for param in effect.decl().params {
+            let key = param.key().to_string();
+            wanted.push(
+                EffectText::AnimateParam { name: key.clone() }
+                    .show()
+                    .to_string(),
+            );
+            wanted.push(key);
+        }
+        for label in wanted {
+            let controls = |window: &Window| {
+                window
+                    .query_all_by_label(&label)
+                    .filter(|node| {
+                        !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown)
+                    })
+                    .map(|node| node.rect())
+                    .collect::<Vec<_>>()
+            };
+            assert!(!controls(&window).is_empty(), "{effect:?}: {label}");
+            window
+                .query_all_by_label(&label)
+                .find(|node| !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown))
+                .unwrap()
+                .scroll_to_me();
+            window.run();
+            for rect in controls(&window) {
+                assert!(
+                    screen.contains_rect(rect),
+                    "{effect:?} {label}: {rect:?} leaves the window"
+                );
+                assert!(
+                    rect.bottom() <= section_top + 0.5,
+                    "{effect:?} {label}: {rect:?} reached the header"
+                );
+            }
+        }
+        // The list of Add effect opens whole over the section, too.
+        press(&mut window, &EffectText::AddEffect.show());
+        for decl in registry() {
+            let entry = query_menu_entry(&window, &decl.name.to_string())
+                .unwrap_or_else(|| panic!("{} is listed", decl.name))
+                .rect();
+            assert!(screen.contains_rect(entry), "{}: {entry:?}", decl.name);
+        }
     }
 }

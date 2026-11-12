@@ -3025,6 +3025,71 @@ fn hovering_an_effect_row_moves_nothing() {
 }
 
 #[test]
+fn opening_the_add_effect_list_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        let mut window = effects_at(size, &[Effect::Hue, Effect::Wave]);
+        let found = change_moves(&mut window, |window| {
+            crate::effects_panel::press(window, &EffectText::AddEffect.show());
+        });
+        assert_still(&found);
+        assert_still(&hover_moves(&mut window));
+    }
+}
+
+#[test]
+fn unfolding_a_motion_effect_or_changing_its_choice_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        for effect in crate::effects_panel::MOTION {
+            let mut window = effects_at(size, &[effect, Effect::Hue]);
+            let unfold = EffectText::UnfoldSettings {
+                name: crate::effects_panel::name(effect),
+            }
+            .show()
+            .to_string();
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            window.get_by_role_and_label(Role::Button, &unfold).click();
+            window.run();
+            send(&mut window, [Event::PointerGone]);
+            // The rows under the unfolded one go down in the list, as asked; nothing else may move.
+            let hue = crate::effects_panel::name(Effect::Hue);
+            let found = moves_by(&before, &places(&window), |name, was, now| {
+                !name.contains(&hue) && apart(was, now)
+            });
+            assert_still(
+                &found
+                    .iter()
+                    .map(|m| format!("{effect:?} {m}"))
+                    .collect::<Vec<_>>(),
+            );
+            // A choice changed: the value is another, the places are the same.
+            let (_, (_, choice, _, option)) = crate::effects_panel::a_number_and_a_choice(effect);
+            // The control is brought into view first: scrolling the stack is not a move.
+            crate::effects_panel::show_choice(&mut window, &choice, &option);
+            let found = change_moves(&mut window, |window| {
+                crate::effects_panel::choose(window, &choice, &option);
+            });
+            assert_still(
+                &found
+                    .iter()
+                    .map(|m| format!("{effect:?} {m}"))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+}
+
+#[test]
+fn hovering_an_unfolded_scatter_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    let mut window = effects_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]), &[Effect::Scatter]);
+    crate::effects_panel::unfold(&mut window, Effect::Scatter);
+    assert_still(&hover_moves(&mut window));
+}
+
+#[test]
 fn the_bubble_moves_nothing() {
     for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
         let mut window = window_at(size);

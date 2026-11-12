@@ -347,3 +347,52 @@ fn the_painted_texts_of_the_shortcut_editor_stay_in_the_window_in_french() {
         });
     }
 }
+
+/// The list of Add effect with its two titles, and each motion effect unfolded, fit the smallest
+/// window in French as in English.
+#[test]
+fn the_add_effect_list_and_each_motion_effect_are_cut_nowhere_in_french() {
+    use asciitect_core::effects::Effect;
+    use asciitect_text::{EffectText, Phrase};
+    let effects_tab = |window: &mut Window| {
+        window
+            .get_by_label(&EffectText::EffectsTab { count: 0 }.show())
+            .click();
+        window.run();
+    };
+    let mut cuts = french_cuts(|window| {
+        effects_tab(window);
+        window
+            .get_by_role_and_label(Role::Button, &EffectText::AddEffect.show())
+            .click();
+        window.run();
+        // The measure sees the list: its second title is there, in the language of the pass.
+        let title = EffectText::GroupMotion.show().to_string();
+        assert!(window.query_by_label(&title).is_some(), "{title}");
+    });
+    for effect in [
+        Effect::Wave,
+        Effect::Jitter,
+        Effect::Scatter,
+        Effect::Trails,
+    ] {
+        cuts.extend(french_cuts(|window| {
+            effects_tab(window);
+            window
+                .state_mut()
+                .editor
+                .session
+                .add_effect(effect)
+                .unwrap();
+            window.run();
+            let unfold = EffectText::UnfoldSettings {
+                name: effect.decl().name.to_string(),
+            }
+            .show()
+            .to_string();
+            window.get_by_role_and_label(Role::Button, &unfold).click();
+            window.run();
+        }));
+    }
+    assert!(cuts.is_empty(), "{} cut:\n{}", cuts.len(), cuts.join("\n"));
+}
