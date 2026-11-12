@@ -40,7 +40,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
@@ -61,6 +61,10 @@ export const MOTION = join(REPO, 'packaging', 'web-bench', 'motion.asciitect');
 // Hue keyed from -180 to 180 on a layer and Replace glyph on a group, over four frames (format 7).
 // The test bench_fixtures.rs in asciitect_io checks that it is exactly what the program writes.
 export const EFFECTS = join(REPO, 'packaging', 'web-bench', 'effects.asciitect');
+// Scatter keyed then Trails thinned out on a layer, Jitter over each cell then Wave on another, over
+// six frames (format 8): its GIF depends on the draws of `noise`, the sine table and the trail.
+// The test bench_fixtures.rs in asciitect_io checks that it is exactly what the program writes.
+export const MOTION_EFFECTS = join(REPO, 'packaging', 'web-bench', 'motion-effects.asciitect');
 // A picture of 64 x 32 pixels in two colours (an 8 x 8 checker): small enough to be imported without
 // being reduced, and as plain as a picture gets, so that what it does to the page can only be it.
 export const REFERENCE = join(REPO, 'packaging', 'web-bench', 'reference.png');
@@ -150,7 +154,8 @@ const TO_AT = 'the @ among the glyphs under To';
 const FILTER_APPLY = 'Apply button of the panel of a filter';
 // The Animate button of the folded band, which opens the timeline; in its transport, Duplicate frame, First
 // frame and Last frame; at the foot of the column, the Effects tab of the section, its Add effect
-// button and the entry Hue / Saturation of the list it opens; on the row of that effect, the triangle
+// button and the entries Hue / Saturation and Wave of the list it opens (since 0.1.23 the list has
+// two groups and opens upwards, over the column); on the row of that effect, the triangle
 // that shows or hides its settings and its menu, with the entry Apply of that menu; and, settings
 // shown, the diamond of Hue and the middle of its slider. The ends of the slider are not clicked: its
 // width is what the row leaves (it narrows when the stack's scroll bar takes its lane), so a click on
@@ -164,9 +169,13 @@ const LAST_FRAME = 'Last frame button of the timeline';
 const EFFECTS_TAB = 'Effects tab of the section at the foot of the column';
 const ADD_EFFECT = 'Add effect button of the Effects tab';
 const HUE_ENTRY = 'Hue / Saturation entry of the list of Add effect';
+const WAVE_ENTRY = 'Wave entry of the list of Add effect';
 const HUE_SETTINGS = 'triangle of the row of Hue / Saturation that shows its settings';
 const HUE_MENU = 'menu button of the row of Hue / Saturation';
 const HUE_MENU_APPLY = 'Apply entry of the menu of the row of Hue / Saturation';
+// The first row of the stack is where Wave's row is too: the same menu button and Apply entry.
+const WAVE_MENU = 'menu button of the row of Wave';
+const WAVE_MENU_APPLY = 'Apply entry of the menu of the row of Wave';
 const HUE_DIAMOND = 'diamond of the setting Hue';
 const HUE_SLIDER = 'middle of the slider of Hue (dragged past an end for -180 or 180)';
 const CLICKS = {
@@ -198,10 +207,13 @@ const CLICKS = {
   [LAST_FRAME]: { x: 225, y: 584 },
   [EFFECTS_TAB]: { x: 1124, y: 551 },
   [ADD_EFFECT]: { x: 1050, y: 451 },
-  [HUE_ENTRY]: { x: 1084, y: 484 },
+  [HUE_ENTRY]: { x: 1085, y: 97 },
+  [WAVE_ENTRY]: { x: 1053, y: 289 },
   [HUE_SETTINGS]: { x: 1052, y: 471 },
   [HUE_MENU]: { x: 1246, y: 471 },
   [HUE_MENU_APPLY]: { x: 1213, y: 581 },
+  [WAVE_MENU]: { x: 1246, y: 471 },
+  [WAVE_MENU_APPLY]: { x: 1213, y: 581 },
   [HUE_DIAMOND]: { x: 1104, y: 491 },
   // The slider ran from 1125 to 1176 when measured: its middle stays inside it through a change of
   // some twenty points of its width.
@@ -409,8 +421,15 @@ export async function fileScenarios(kit) {
     await sleep(500);
     page.path = (name) => join(folder, name);
     /** The path of the file the browser finished downloading under `name`, or null after `ms`. */
+    // The browser reports a download complete a moment before the file can be opened (it was refused
+    // with EPERM at times, 2026-11-12): the file is only handed over once it opens.
     page.download = async (name, ms = 8000) => {
-      for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (page.downloads.includes(name)) return page.path(name); await sleep(100); }
+      for (const t0 = Date.now(); Date.now() - t0 < ms;) {
+        if (page.downloads.includes(name)) {
+          try { closeSync(openSync(page.path(name), 'r')); return page.path(name); } catch { /* not yet let go of */ }
+        }
+        await sleep(100);
+      }
       return null;
     };
     /** Nothing was downloaded, nor started, over the next `ms`. */
@@ -568,6 +587,16 @@ export async function fileScenarios(kit) {
     await b.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, deviceScaleFactor: 1, mobile: false });
     await sleep(800);
   };
+  /** A click at `{ x, y }` of the window of VIEWPORT, the pointer brought there first. */
+  const clickAt = async (b, { x, y }) => {
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await sleep(200);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    await sleep(400);
+  };
+  /** Why a check after clicks at `names` (see CLICKS) failed, if it did. */
+  const clickedAt = (...names) => `clicked at ${names.map((n) => JSON.stringify(CLICKS[n])).join(' then ')}: has the layout moved? read CLICKS again`;
 
   const ran = (what, result) => check(what, result.status === 0, result.status === 0 ? '' : `status ${result.status}: ${result.output}`);
   const identical = (what, got, reference) => {
@@ -983,6 +1012,36 @@ export async function fileScenarios(kit) {
       const ref = page.path('reference.gif');
       ran('asciitect-cli export-gif ran', run('export-gif', EFFECTS, ref, '--scale', '4', '--loop', 'on'));
       identical('the GIF, Hue and Replace glyph included, is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    silent(b);
+  });
+
+  // The program in the page moves the cells as asciitect-cli does: Jitter and Scatter place each cell
+  // by the draws of `noise`, Wave by the sine table, Trails reads the frames before. A draw that
+  // differed by one in the browser would put a cell elsewhere, and the GIF would not be the same bytes.
+  await fileScenario('a drawing with motion effects is saved again byte for byte, its GIF export is that of asciitect-cli', {}, async (page) => {
+    const { b } = page;
+    const { title } = await opened(page, MOTION_EFFECTS, 'motion-effects');
+    check('motion-effects is shown under its name, without a star', title === 'motion-effects - Asciitect', title);
+    await ctrl(b, 's');
+    await enter(b);
+    identical('motion-effects saved again is the same file, byte for byte', await page.download('motion-effects.asciitect'), MOTION_EFFECTS);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const png = await still(b);
+    const focus = focusIn(page, WINDOWS.export);
+    await focus.press('GIF tab');
+    const prepared = await still(b, 1000, 60000);
+    check('the GIF tab shows its own window (the picture changes)', apart(prepared, png));
+    await focus.press('Export', { animated: true });
+    const gif = await page.download('motion-effects.gif');
+    check('Export downloads motion-effects.gif', !!gif, JSON.stringify(page.downloads));
+    if (gif) {
+      const ref = page.path('reference.gif');
+      ran('asciitect-cli export-gif ran', run('export-gif', MOTION_EFFECTS, ref, '--scale', '4', '--loop', 'on'));
+      identical('the GIF, Scatter, Trails, Jitter and Wave included, is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
     }
     check('Export closed the window (the page is as before)', within(await still(b), plain));
     silent(b);
@@ -1517,13 +1576,7 @@ export async function fileScenarios(kit) {
   await fileScenario('the filter Replace glyph turns every # of the drawing into @', {}, async (page) => {
     const { b } = page;
     await fixedWindow(b);
-    const at = async ({ x, y }) => {
-      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
-      await sleep(200);
-      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-      await sleep(400);
-    };
+    const at = (point) => clickAt(b, point);
     await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
     await sleep(300);
     await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '#.#\\r\\n##');
@@ -1575,13 +1628,7 @@ export async function fileScenarios(kit) {
   await fileScenario('a live effect laid and animated in the Effects tab is saved, exported as asciitect-cli does, then applied', {}, async (page) => {
     const { b } = page;
     await fixedWindow(b);
-    const at = async ({ x, y }) => {
-      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
-      await sleep(200);
-      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-      await sleep(400);
-    };
+    const at = (point) => clickAt(b, point);
     // Presses at `from` and lets go at `toX` on the same line, through frames of the page between.
     const drag = async ({ x, y }, toX) => {
       await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
@@ -1597,7 +1644,7 @@ export async function fileScenarios(kit) {
     };
     // Far past either end of the slider, still inside the page.
     const [LEAST, MOST] = [VIEWPORT.width - 300, VIEWPORT.width - 1];
-    const where = (...names) => `clicked at ${names.map((n) => JSON.stringify(CLICKS[n])).join(' then ')}: has the layout moved? read CLICKS again`;
+    const where = clickedAt;
     await at(CLICKS[COLOR_12]); // the white of a new drawing has no hue to turn
     await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
     await sleep(300);
@@ -1674,6 +1721,90 @@ export async function fileScenarios(kit) {
       const cels = (text) => text.slice(text.indexOf('\ncel '));
       check('Apply leaves no effect in the file', !/^effect /m.test(appliedText), where(HUE_MENU, HUE_MENU_APPLY));
       check('Apply wrote the effect into the cells (they changed)', cels(appliedText) !== cels(liveText));
+      for (const frame of [0, 1, 2]) {
+        check(`frame ${frame} looks the same after Apply`, same(rendered(applied, frame), pictures[frame]));
+      }
+    }
+    silent(b);
+  });
+
+  // A motion effect laid by hand: twelve rows of `#.#.#.#.` pasted, the timeline opened, the frame
+  // duplicated twice, then Effects, Add effect, Wave, as it comes (its rows sway and the sway travels
+  // down from frame to frame). The file saved keeps Wave and is reopened; asciitect-cli renders its
+  // first two frames apart, and the GIF the page exports from the reopened file is the one of
+  // asciitect-cli, byte for byte. Then Apply, from the menu of the row, writes the wave into the cells:
+  // the file saved after it has no effect left, other cells, and the same three pictures.
+  await fileScenario('a Wave laid by hand is saved, reopened, exported as asciitect-cli does, then applied', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    const at = (point) => clickAt(b, point);
+    await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
+    await sleep(300);
+    const rows = Array.from({ length: 12 }, () => '#.#.#.#.').join('\\r\\n');
+    await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '${rows}');
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true; })()`);
+    await sleep(500);
+    await enter(b); // lays the paste
+    check('the rows laid put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    await at(CLICKS[ANIMATE_BUTTON]);
+    await at(CLICKS[DUPLICATE_FRAME]);
+    await at(CLICKS[DUPLICATE_FRAME]);
+    await park(b);
+    const before = await still(b);
+    await at(CLICKS[EFFECTS_TAB]);
+    await at(CLICKS[ADD_EFFECT]);
+    await at(CLICKS[WAVE_ENTRY]);
+    await park(b);
+    check('Effects, Add effect and Wave change the picture', apart(await still(b), before), clickedAt(EFFECTS_TAB, ADD_EFFECT, WAVE_ENTRY));
+    await ctrl(b, 's');
+    await typeText(b, 'wave');
+    await enter(b);
+    const wave = await page.download('wave.asciitect');
+    check('Ctrl+S downloads wave.asciitect', !!wave, JSON.stringify(page.downloads));
+    if (!wave) { silent(b); return; }
+    const waveText = readFileSync(wave, 'utf8').replace(/\r/g, '');
+    check('the file is of format 8 and keeps Wave, as it comes', waveText.startsWith('asciitect 8\n') && /^effect wave on$/m.test(waveText) && !/^param /m.test(waveText),
+      `${waveText.split('\n').filter((l) => /^(asciitect|effect|param)/.test(l)).join(' | ')}; ${clickedAt(WAVE_ENTRY)}`);
+    const rendered = (file, frame) => {
+      const out = page.path(`${frame}-${Math.random().toString(16).slice(2)}.png`);
+      ran(`asciitect-cli render --frame ${frame} ran`, run('render', file, out, '--frame', String(frame)));
+      return out;
+    };
+    const pictures = [0, 1, 2].map((frame) => rendered(wave, frame));
+    check('asciitect-cli renders the first two frames apart: the wave travels', !same(pictures[0], pictures[1]));
+    const { chose, title } = await opened(page, wave, 'wave');
+    check('Ctrl+O reopens wave.asciitect, shown under its name without a star', chose && title === 'wave - Asciitect', `${chose} ${title}`);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const png = await still(b);
+    const focus = focusIn(page, WINDOWS.export);
+    await focus.press('GIF tab');
+    const prepared = await still(b, 1000, 60000);
+    check('the GIF tab shows its own window (the picture changes)', apart(prepared, png));
+    await focus.press('Export', { animated: true });
+    const gif = await page.download('wave.gif');
+    check('Export downloads wave.gif', !!gif, JSON.stringify(page.downloads));
+    if (gif) {
+      const ref = page.path('reference.gif');
+      ran('asciitect-cli export-gif ran', run('export-gif', wave, ref, '--scale', '4', '--loop', 'on'));
+      identical('the GIF of the reopened file is that of asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    await at(CLICKS[WAVE_MENU]);
+    await at(CLICKS[WAVE_MENU_APPLY]);
+    await park(b);
+    await ctrl(b, 's');
+    await typeText(b, 'applied');
+    await enter(b);
+    const applied = await page.download('applied.asciitect');
+    check('Ctrl+S downloads applied.asciitect', !!applied, JSON.stringify(page.downloads));
+    if (applied) {
+      const appliedText = readFileSync(applied, 'utf8').replace(/\r/g, '');
+      const cels = (text) => text.slice(text.indexOf('\ncel '));
+      check('Apply leaves no effect in the file', !/^effect /m.test(appliedText), clickedAt(WAVE_MENU, WAVE_MENU_APPLY));
+      check('Apply wrote the wave into the cells (they changed)', cels(appliedText) !== cels(waveText));
       for (const frame of [0, 1, 2]) {
         check(`frame ${frame} looks the same after Apply`, same(rendered(applied, frame), pictures[frame]));
       }
