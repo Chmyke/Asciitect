@@ -436,81 +436,115 @@ Si un seuil ne tient pas : cache `(calque, image) -> Arc<Grid>` porté par l'app
 
 ## État
 
-2026-11-12 : **fait**, tâches 1 à 10 sur la branche `r5c-mouvement`, version **0.1.23**, avant
-la relecture de toute la branche (étape 6, pas encore faite). `verify.ps1` PASS : 3 421 tests
-Rust (19 ignorés, dont les mesures chronométrées, lancées en release à part), 37 tests Node, banc
-Edge de 56 scénarios et 499 contrôles (568 s pour le banc entier). Wasm 9 643 755 octets (marge
-2 939 157 sous 12 Mio).
+2026-11-12 : **fait**, tâches 1 à 10 et corrections de la relecture de toute la branche, sur la
+branche `r5c-mouvement`, version **0.1.24** (`main` a publié la 0.1.23, sélection qui se
+transforme, pendant le lot ; `main` a été fusionnée dans la branche). `verify.ps1` PASS sur le
+dernier commit de code : 3 472 tests Rust (les mesures chronométrées restent ignorées hors
+release et se lancent à part), banc Edge de 57 scénarios et 505 contrôles
+(608 s pour le banc entier). Wasm 9 674 528 octets (marge 2 908 384 sous 12 582 912).
 
-Mesures en release (`live_effects_timing.rs`) :
+Mesures en release (`live_effects_timing.rs`, export, prises avant la relecture finale) :
 - animation de référence de R5c (200x100 cases, 100 images, deux calques portant chacun Wave,
   Scatter à Amount animé de 0 à 100 et Trails Length 8), export GIF : **3,1 s, seuil 6 s** ;
   4,7 s avant le cache décrit plus bas ;
 - animation de référence de R5b (quatre effets de couleur animés) : **2,5 s, seuil 5 s
   inchangé** (2,4 s à la livraison de R5b) : pas plus lente ;
 - Apply d'un Scatter à Amount animé de 0 à 100 sur 1 000 images de 200x100 (un seul bloc) :
-  **0,32 s, seuil 1 s** ;
-- une image de la référence de R5c composée et dessinée comme la toile le fait en lecture :
-  **13 ms** en natif, sans seuil (l'image dure 40 ms ; la version web est plus lente, à voir en
-  lecture dans Edge).
+  **0,32 s, seuil 1 s**.
 
-Écart au plan, décidé seul : **cache de mouvement porté par l'export** (`MotionCache`, dans
-`effects/stack.rs`). Le premier export de la référence prenait 4,7 s pour un seuil de 5 s, faute
-de marge : chaque Trails réévaluait ses 8 images précédentes, et l'export GIF lit chaque image
-deux fois (relevé des couleurs, puis écriture). Le `GifJob` garde maintenant les grilles que les
-effets placés avant un Trails ont montrées aux 8 dernières images ; lues dans l'ordre, chaque
-calque en mouvement est évalué une fois par image (compté par `shown_builds`). Le cache n'est
-jamais dans `Document` ; il ne garde que la fenêtre de 8 images (borne liée par un test au
-maximum de Length). Entrées publiques : `Document::strata_rect_cached`,
-`asciitect_render::render_frame_cached`. La toile, la vignette et Apply gardent le chemin sans
-cache. Pour l'annuler : `render` de `gif_export.rs` revient à `render_frame`, le seuil remonte.
-La somme de `travel` (Wave) reste recalculée à chaque appel (O(image)) : aucune mesure ne la
-désigne.
+Coût de la toile sur la même référence (relecture finale ; budget 40 ms par image dans Edge) :
+| Cas | Natif avant | Natif après (seuil) | Edge après (médiane) |
+|---|---|---|---|
+| une image de lecture | 13 ms | 6 ms (12 ms) | 23 à 25 ms |
+| un segment de trait sur un calque en mouvement, pelure d'oignon à 5 | 144 ms | 0,3 ms (5 ms) | 25 à 27 ms |
+| un segment de trait sur un calque immobile au-dessus, pelure à 5 | 98 ms | 1,6 ms (5 ms) | 33 à 36 ms |
 
-Banc Edge : deux scénarios. Wave posée depuis Add effect sur douze lignes, trois images,
-enregistrée (format 8), rouverte, son GIF égal octet pour octet à celui de `asciitect-cli`, puis
-Apply : plus d'effet dans le fichier, d'autres cases, les trois images identiques. Et un dessin
-de six images (`packaging/web-bench/motion-effects.asciitect`, tenu par `bench_fixtures.rs`) avec
-Scatter animé, Trails troué, Jitter par case et Wave : son GIF sorti de la page égale celui de
-`asciitect-cli`, donc les tirages de `noise`, la table de sinus et le sillage sortent du wasm comme
-du natif. Le scénario de R5b (Hue posé à la main) ne passait plus depuis la liste à deux groupes,
-qui s'ouvre maintenant vers le haut : Hue / Saturation est visé à sa nouvelle place. Un
-téléchargement n'est rendu au banc qu'une fois le fichier ouvrable (Edge le signalait fini un
-instant avant, d'où des EPERM au hasard).
+Natif : `crates/asciitect_app/tests/canvas_timing.rs` (passe par `Surface::sync`, l'envoi à la
+carte graphique mis à part). Edge : scénario « the motion reference plays and takes strokes within
+40 ms a frame » du banc, qui écrit la référence (trois calques, une trentaine de Mo, vérifiée par
+`asciitect-cli check`) et chronomètre chaque image de la page dans `requestAnimationFrame`. Une image
+où rien ne change coûte déjà 15 ms dans Edge ; le relâcher d'un trait sur un calque en mouvement
+(toile et pelure refaites en entier) coûte 56 ms en natif et autour de 300 ms dans Edge, une fois.
+Hors budget, noté : passer à une autre image avec la pelure à 5 coûte 99 ms en natif (onze images
+dessinées en entier ; la lecture masque la pelure).
 
-Journal : entrée 0.1.23 (deux points, ceux du contrôleur) ; le français dit « Appliquer », le nom
+Remèdes, décidés seul dans le cadre donné par le contrôleur :
+- **cache de mouvement de la toile** : `Surface` garde un `MotionCache` partagé par la toile et
+  la pelure d'oignon, d'une mise à jour et d'une image de lecture à l'autre. Il repart à zéro quand
+  `Session::motion_revision` change (toute modification, sauf des cases écrites sur un calque que
+  rien ne fait bouger ; jamais le même numéro dans deux sessions), ou quand la palette ou la police
+  changent (un aperçu ne change aucune révision). Le cache garde les images à 13 au plus de la
+  dernière lue, des deux côtés, et reprend la grille d'une image avant son premier Trails quand il
+  l'a. La pelure lit ses images dans l'ordre (même calque, priorité par pixel). Identique sans cache :
+  test de `canvas.rs` qui compare toile et pelure à un rendu neuf en lecture, pendant et après deux
+  traits ;
+- **trait sur un calque tenu immobile** : la toile ne refait que les cases écrites
+  (`op::still_dirty`), les autres vues reçoivent toujours tout ; la pelure d'oignon attend le
+  relâcher pour se refaire en entier (le test `dirty.rs` qui demandait toute la toile dit
+  maintenant : les cases pour la toile, tout pour les autres vues).
+Pour les annuler : dans `Surface::sync`, passer `None` comme cache et prendre les changements de
+la pelure à chaque image ; dans `Session::record`, ne plus lire `still_dirty`.
+
+Écart au plan, décidé seul avant la relecture : **cache de mouvement porté par l'export**
+(`MotionCache`, dans `effects/stack.rs`). Le premier export de la référence prenait 4,7 s pour un
+seuil de 5 s : chaque Trails réévaluait ses 8 images précédentes, et l'export GIF lit chaque image
+deux fois. Le `GifJob` garde les grilles que les effets placés avant un Trails ont montrées ; lues
+dans l'ordre, chaque calque en mouvement est évalué une fois par image. Ce qui garde le cache est le
+test qui compte les évaluations (`shown_builds`, `motion_stack.rs`), pas le seuil de 6 s, que
+l'export sans cache (4,7 s) passerait aussi. Pour l'annuler : `render` de `gif_export.rs` revient
+à `render_frame`. Le cache n'est jamais dans `Document`. La somme de `travel` (Wave) reste
+recalculée à chaque appel (O(image)) : aucune mesure ne la désigne.
+
+Corrections de la relecture de toute la branche (registre du contrôleur) :
+- **Wavelength de Wave en paliers** : une longueur d'onde entière animée par courbe ferait sauter
+  les lignes du bas à chaque pas ; une clé posée devient `hold` (test). Pour l'annuler : `held` à
+  faux dans la déclaration, tant qu'aucun fichier n'existe ;
+- **Scatter tire sur les canaux 2 et 3** (Jitter garde 0 et 1) : avec la même graine, Jitter par
+  case et Scatter ne poussent plus les cases de la même façon (test) ; grilles dorées de Scatter
+  reprises une fois, avant toute publication ;
+- **table de sinus gelée en entier** : trois sommes de contrôle sur les 256 entrées, plus la
+  symétrie d'un quart de tour ;
+- **budget de la toile** : mesuré, remèdes ci-dessus ;
+- `moves_below` unique pour `Document::moves` et `moved_below`, sans changement de comportement ;
+- petites retouches : lignes trop longues, commentaire de `Unit::Percent`, commentaire sur
+  `max(|f|, 1)` dans Scatter, test du cache sur un groupe portant Trails, test de la pelure d'oignon
+  d'un dessin en mouvement contre ses images aplaties (le rendu réduit l'était déjà).
+
+Fusion de `main` dans la branche : conflits dans le journal (l'entrée 0.1.23 de `main` reste telle
+quelle, celle du lot passe en tête en 0.1.24, `CHANGELOG.md` et `release_notes.rs` régénérés), dans
+les imports de `canvas.rs` et dans le banc (l'aide `readable()` de `main` gardée, la reprise de la
+branche retirée). Nouveau test d'interface : une sélection transformée par ses poignées sur un
+calque en mouvement montre le calque immobile jusqu'à sa pose, puis en mouvement. Les coordonnées
+du banc (Add effect, Wave, Hue) ont été revérifiées par le banc complet de `verify.ps1`.
+
+Journal : entrée 0.1.24 (deux points, ceux du contrôleur) ; le français dit « Appliquer », le nom
 du bouton dans l'interface française.
 
 Décisions prises en cours de lot (registre du contrôleur) :
 - l'exclusion des effets de mouvement de Filters est passée de la tâche 9 à la tâche 2, avec son
   test, pour que chaque tâche reste livrable ;
-- Hold et Length restent en paliers, comme le plan le dit (un nombre d'images n'a pas de valeur
-  intermédiaire utile) ; pour l'annuler : `held` dans la déclaration ;
+- Hold et Length restent en paliers, comme le plan le dit, et Wavelength les rejoint ; pour
+  l'annuler : `held` dans la déclaration ;
 - une clé posée sur un nombre en paliers est enregistrée et écrite en `hold` (une courbe lue sur
-  un tel nombre devient `hold`) : une seule forme pour un seul comportement, contre le test du
-  plan qui posait une clé linéaire ;
+  un tel nombre devient `hold`) ;
 - Scatter dans une seule direction garde la formule de la spec `1 + |f| x 999 / 1000`, qui vaut
-  `max(|f|, 1)` : même sortie, à simplifier à la relecture finale si souhaité ;
+  `max(|f|, 1)` (commentaire dans le code) ;
 - `Document::one_frame` fige la grille montrée de chaque calque en mouvement et retire les effets
-  déjà dedans (trouvé à la relecture de la tâche 5) : l'atelier de conversion montre l'image
-  telle qu'elle se voit ;
-- taper du texte et poser de grandes lettres comptent comme un geste (le calque se montre sans
-  ses effets de mouvement tant que le curseur ou l'ancre est ouvert) ;
+  déjà dedans : l'atelier de conversion montre l'image telle qu'elle se voit ;
+- taper du texte et poser de grandes lettres comptent comme un geste ;
 - retoucher un glyphe redessine toute la toile dès qu'un calque porte un effet de mouvement
   allumé (exact et prudent ; à resserrer aux calques qui portent ce glyphe si c'est lent).
 
-Petits points laissés pour la relecture finale : Trails compte toujours comme « en mouvement » ;
-une vignette avec fondu évalue deux fois les calques en mouvement ; chaque segment d'un trait sur
-un calque en mouvement salit toute la toile ; le test `count >= 400` du tirage est toujours vrai
-et la symétrie du sinus n'est pas vérifiée ; un bras inatteignable de `prepare` se tait ; libellés
-« Tenue » et « Troué » à montrer à Mickaël ; commentaire faux de `Unit::Hundredths` ; ligne trop
-longue en tête de `effectblock.rs` ; un décalage vers la gauche peut tomber hors de la grille dans
-la recherche de graine d'un test ; le test « une case éclaircie ne laisse pas passer une plus
+Petits points laissés : Trails compte toujours comme « en mouvement » ; une vignette avec fondu
+évalue deux fois les calques en mouvement ; le test `count >= 400` du tirage est toujours vrai ; un
+bras inatteignable de `prepare` se tait ; un décalage vers la gauche peut tomber hors de la grille
+dans la recherche de graine d'un test ; le test « une case éclaircie ne laisse pas passer une plus
 ancienne » ne peut pas échouer ; deux cas d'imbrication manquent au test de `one_frame` ; le
 `moving` d'`applied_runs` est testé dans la boucle des images ; pas de test d'une limite de palier
 hors d'une limite de bloc ; pas de fichier doré du format 8 (l'aller-retour le couvre) ;
 `set_layer` garde un curseur de texte ouvert ; Wave, Jitter et Trails dépliés ne sont pas survolés
-dans les tests, ni les noms de réglage français mesurés.
+dans les tests, ni les noms de réglage français mesurés ; passer d'une image à l'autre avec la
+pelure à 5 sur un grand dessin reste lent (voir les mesures).
 
 ## À regarder à l'œil (à compléter en fin de lot)
 
@@ -519,4 +553,7 @@ dans les tests, ni les noms de réglage français mesurés.
 - Le sillage troué (Thin out) sur un objet rapide et sur un objet lent.
 - La liste Add effect à deux groupes, en français, à la plus petite fenêtre.
 - La lecture d'un grand dessin (200x100) avec Wave, Scatter et Trails 8 sur deux calques, sur le
-  bureau et dans Edge : sans saccade ? (13 ms par image en natif, la toile n'a pas de cache.)
+  bureau et dans Edge : sans saccade ? (6 ms par image en natif, 23 ms dans Edge.)
+- La pelure d'oignon qui attend le relâcher pendant un trait sur un calque en mouvement : gênant ?
+- La liste Add effect qui s'ouvre vers le haut, à la plus petite fenêtre.
+- Les libellés « Tenue » (Hold) et « Troué » (Thin out) en français.
