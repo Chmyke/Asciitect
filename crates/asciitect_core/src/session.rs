@@ -439,6 +439,12 @@ struct RefusedAt {
     refusal: Refused,
 }
 
+/// A number no session has had for its `motion_revision`.
+fn fresh_motion_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// An editing session: a document, its undo history and the tool state.
 /// The interface only forwards gestures here; every rule lives on this side.
 pub struct Session {
@@ -532,6 +538,9 @@ pub struct Session {
     revision: u64,
     /// Grows by one each time the frames change, and at each undo or redo.
     frames_revision: u64,
+    /// Changes with `revision`, except for cells written on a layer that no motion effect moves
+    /// (`motion_revision`).
+    motion_revision: u64,
     external_epoch: u64,
     /// What each view has not seen yet, by `ViewId` number.
     unseen: Vec<Dirty>,
@@ -639,6 +648,7 @@ impl Session {
             text_cursor: None,
             revision: 0,
             frames_revision: 0,
+            motion_revision: fresh_motion_revision(),
             external_epoch: 0,
             unseen: vec![Dirty::All],
         };
@@ -669,6 +679,15 @@ impl Session {
     /// as long as this does not move. Drawing, layers and colors leave it alone.
     pub fn frames_revision(&self) -> u64 {
         self.frames_revision
+    }
+
+    /// Changes each time the document changes in a way that may change what a motion effect
+    /// shows: any change but cells written on a layer that no motion effect moves (its own or its
+    /// groups'). Never the same in two sessions, so a new drawing never takes another's number.
+    /// What a reader keeps of the moving layers (a `MotionCache`) holds while this does, with the
+    /// same palette and font (a preview of either changes no revision).
+    pub fn motion_revision(&self) -> u64 {
+        self.motion_revision
     }
 
     /// The current document state, to compare with the state last saved.
@@ -1495,6 +1514,13 @@ impl Session {
             || self.big_text.is_some()
     }
 
+    /// The layer the canvas shows without its motion effects: the current one, while the session
+    /// holds it (`holding`) and a motion effect moves it, so that the tools write where the
+    /// cells are seen. A layer that does not move gives `None`.
+    pub fn still_layer(&self) -> Option<usize> {
+        (self.holding() && self.doc.moves(self.layer)).then_some(self.layer)
+    }
+
     /// What cell (`x`, `y`) of the current layer would become under `tool` written by the copy
     /// `reflection`, its brush glyph turned, in screen colors: a free color shows before it joins
     /// the palette. `None` outside the canvas, and for the tools that do not write through the
@@ -1699,6 +1725,7 @@ impl Session {
         let id = self.doc.palette.find_or_push(rgb);
         if self.doc.palette.len() != before {
             self.revision += 1;
+            self.motion_revision = fresh_motion_revision();
             self.external_epoch += 1;
             // A step to redo that appends colors would now put them on other ids.
             self.history.forget_redo_appending_colors();
@@ -1820,17 +1847,40 @@ impl Session {
                     | crate::TimelineEdit::Duration { .. }
             )
         );
+        // While the canvas shows the layer without its motion effects, a stroke on it changes
+        // only the cells it writes there; the other views show it moving.
+        let still = self
+            .still_layer()
+            .and_then(|layer| crate::op::still_dirty(&self.doc, &op, layer));
+        let motion = !matches!(&op, Op::SetCells { layer, .. } if !self.doc.moves(*layer));
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             if frames && self.history.state_id() != previous {
                 self.frames_revision += 1;
             }
-            self.changed(dirty, previous);
+            match still {
+                Some(canvas) if dirty != Dirty::None => {
+                    let shown = self.unseen.get(ViewId::CANVAS.0).copied();
+                    self.changed_with(dirty, previous, motion);
+                    if let Some(shown) = shown {
+                        self.unseen[ViewId::CANVAS.0] = shown.union(canvas);
+                    }
+                }
+                _ => self.changed_with(dirty, previous, motion),
+            }
         }
     }
 
     fn changed(&mut self, dirty: Dirty, previous: u64) {
+        self.changed_with(dirty, previous, true);
+    }
+
+    /// `changed`; `motion` false when the change cannot alter what a motion effect shows.
+    fn changed_with(&mut self, dirty: Dirty, previous: u64, motion: bool) {
         if self.history.state_id() != previous {
             self.revision += 1;
+            if motion {
+                self.motion_revision = fresh_motion_revision();
+            }
             // The font may have lost a character of the box style.
             self.fit_box_style();
         }
@@ -3097,6 +3147,69 @@ mod tests {
         assert_eq!(s.take_dirty(), Dirty::Cells(stroke));
         s.set_palette_color(ColorId(0), Rgb::new(1, 2, 3));
         assert_eq!(s.take_dirty(), Dirty::All);
+    }
+
+    #[test]
+    fn a_stroke_on_a_moving_layer_held_still_redraws_its_cells_on_the_canvas_only() {
+        use crate::LiveEffect;
+        use crate::effects::Effect;
+        let mut doc = document();
+        doc.layer_mut(0).unwrap().motion.effects = vec![LiveEffect::new(Effect::Wave)];
+        let mut s = Session::new(doc);
+        let other = ViewId(1);
+        s.take_dirty();
+        s.take_changes(other);
+        s.pointer_down(2, 1);
+        assert_eq!(s.still_layer(), Some(0));
+        s.take_dirty();
+        s.take_changes(other);
+        s.pointer_drag(3, 1);
+        let cell = CellRect {
+            x: 3,
+            y: 1,
+            w: 1,
+            h: 1,
+        };
+        assert_eq!(
+            s.take_dirty(),
+            Dirty::Cells(cell),
+            "the canvas shows the layer still"
+        );
+        assert_eq!(
+            s.take_changes(other),
+            Dirty::All,
+            "the other views show it moving"
+        );
+        s.pointer_up(3, 1);
+        assert_eq!(s.still_layer(), None);
+        // Undone without a gesture, the layer moves again: everything is redrawn.
+        s.undo();
+        assert_eq!(s.take_dirty(), Dirty::All);
+    }
+
+    #[test]
+    fn cells_written_on_a_layer_that_does_not_move_keep_the_motion_revision() {
+        use crate::LiveEffect;
+        use crate::effects::Effect;
+        let mut doc = document();
+        doc.add_layer("still");
+        doc.layer_mut(0).unwrap().motion.effects = vec![LiveEffect::new(Effect::Wave)];
+        let mut s = Session::new(doc);
+        assert_ne!(
+            s.motion_revision(),
+            Session::new(document()).motion_revision(),
+            "never the number of another session"
+        );
+        s.set_layer(1);
+        let kept = s.motion_revision();
+        click(&mut s, 2, 1);
+        assert_eq!(s.motion_revision(), kept, "the layer above does not move");
+        s.set_layer(0);
+        click(&mut s, 2, 1);
+        assert_ne!(s.motion_revision(), kept, "the moving layer changed");
+        let kept = s.motion_revision();
+        s.undo();
+        assert_ne!(s.motion_revision(), kept, "an undo may change anything");
     }
 
     #[test]

@@ -606,16 +606,19 @@ impl Document {
         self.strata(frame, rect, only, still, None)
     }
 
-    /// `strata_rect` of every layer, for a reader that goes through the frames one after another
-    /// (an export): the earlier frames the Trails read come from `cache`, which the caller keeps
-    /// from one frame to the next for this drawing as it is, and drops when it changes.
+    /// `strata_rect_still`, for a reader that goes through frames near one another (an export,
+    /// the canvas and its onion skin): the earlier frames the Trails read come from `cache`,
+    /// which the caller keeps from one call to the next for this drawing as it is, and drops when
+    /// it changes. The same strata as without the cache.
     pub fn strata_rect_cached(
         &self,
         frame: usize,
         rect: CellRect,
+        only: Option<usize>,
+        still: Option<usize>,
         cache: &MotionCache,
     ) -> Option<Vec<Stratum>> {
-        self.strata(frame, rect, None, None, Some(cache))
+        self.strata(frame, rect, only, still, Some(cache))
     }
 
     fn strata(

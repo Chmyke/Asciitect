@@ -361,7 +361,12 @@ mod tests {
         let wavelength = crate::effects::at::wave::WAVELENGTH;
         assert!(wave.put_key(wavelength, number_key(0, 12, Ease::LINEAR)));
         assert!(wave.put_key(wavelength, number_key(10, 40, Ease::LINEAR)));
-        assert!(wave.params[wavelength].keys.iter().all(|k| k.ease == Ease::Hold));
+        assert!(
+            wave.params[wavelength]
+                .keys
+                .iter()
+                .all(|k| k.ease == Ease::Hold)
+        );
         let shown: Vec<_> = [0, 1, 5, 9, 10, 15]
             .map(|f| wave.value_at(wavelength, f))
             .to_vec();

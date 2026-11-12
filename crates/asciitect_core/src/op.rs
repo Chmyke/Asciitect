@@ -204,6 +204,65 @@ pub struct Applied {
     pub dirty: Dirty,
 }
 
+/// Where the canvas shows the cells of layer `layer` at frame `frame`: shifted by this offset,
+/// the poses of the layer and its groups there; `None` when a change of one cell shows
+/// elsewhere too and everything is to redraw. A pose that turns or scales spreads a cell over
+/// others; a drawing that other frames show under other poses changes what depends on those
+/// frames (the onion skin) elsewhere than at the cells; a motion effect shows the cells
+/// elsewhere, and Trails in the next frames too, unless `still`: the layer read without its
+/// motion effects nor its groups' (`Document::placed_still`).
+fn shown_offset(doc: &Document, layer: usize, frame: usize, still: bool) -> Option<(i32, i32)> {
+    let posing = doc.posing(layer, frame);
+    let animated = std::iter::once(layer)
+        .chain(doc.ancestors(layer))
+        .any(|l| doc.layers()[l].motion.pose_animated());
+    let elsewhere = animated && doc.block(layer, frame).is_some_and(|block| block.len > 1);
+    let moved = !still && doc.moves(layer);
+    (posing.is_translation() && !elsewhere && !moved).then_some(posing.offset())
+}
+
+/// The canvas cells of `changes` shifted by `offset`, those that land on the canvas.
+fn shown_cells(doc: &Document, (dx, dy): (i32, i32), changes: &[CellChange]) -> Dirty {
+    let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));
+    let mut dirty = Dirty::None;
+    for change in changes {
+        let (x, y) = (
+            i64::from(change.x) + i64::from(dx),
+            i64::from(change.y) + i64::from(dy),
+        );
+        if (0..cols).contains(&x) && (0..rows).contains(&y) {
+            dirty = dirty.union(Dirty::Cells(CellRect {
+                x: x as u32,
+                y: y as u32,
+                w: 1,
+                h: 1,
+            }));
+        }
+    }
+    dirty
+}
+
+/// What the canvas redraws for `op` while it shows layer `still` without its motion effects
+/// (under a gesture): for cells written on that layer, those cells where the canvas shows them;
+/// `None` for any other edit, which redraws what `apply` says. Read before `op` is applied.
+pub(crate) fn still_dirty(doc: &Document, op: &Op, still: usize) -> Option<Dirty> {
+    let Op::SetCells {
+        layer,
+        frame,
+        changes,
+    } = op
+    else {
+        return None;
+    };
+    if *layer != still || doc.cel(*layer, *frame).is_none() {
+        return None;
+    }
+    Some(match shown_offset(doc, *layer, *frame, true) {
+        Some(offset) => shown_cells(doc, offset, changes),
+        None => Dirty::All,
+    })
+}
+
 /// Applies an edit. A rejected edit leaves the document untouched.
 pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
     apply_owned(doc, op.clone())
@@ -226,46 +285,19 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 }
                 check_cell(doc, change.cell)?;
             }
-            // Where the canvas shows the cells: moved by the poses of the layer and its groups at
-            // that frame. A pose that turns or scales spreads a cell over others: everything is
-            // redrawn. So is a drawing that other frames show under other poses: what depends on
-            // those frames (the onion skin) changes elsewhere than at the cells.
-            let posing = doc.posing(layer, frame);
-            let animated = std::iter::once(layer)
-                .chain(doc.ancestors(layer))
-                .any(|l| doc.layers()[l].motion.pose_animated());
-            let elsewhere = animated && doc.block(layer, frame).is_some_and(|block| block.len > 1);
-            // A motion effect shows the cells elsewhere, and Trails in the next frames too.
-            let moved = doc.moves(layer);
-            let offset =
-                (posing.is_translation() && !elsewhere && !moved).then_some(posing.offset());
-            let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));
+            let offset = shown_offset(doc, layer, frame, false);
             let grid = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
-            let mut dirty = Dirty::None;
             for change in &mut changes {
                 let previous = grid
                     .set(change.x as i32, change.y as i32, change.cell)
                     .unwrap_or(Cell::EMPTY);
                 change.cell = previous;
-                let Some((dx, dy)) = offset else {
-                    continue;
-                };
-                let (x, y) = (
-                    i64::from(change.x) + i64::from(dx),
-                    i64::from(change.y) + i64::from(dy),
-                );
-                if (0..cols).contains(&x) && (0..rows).contains(&y) {
-                    dirty = dirty.union(Dirty::Cells(CellRect {
-                        x: x as u32,
-                        y: y as u32,
-                        w: 1,
-                        h: 1,
-                    }));
-                }
             }
-            if offset.is_none() && !changes.is_empty() {
-                dirty = Dirty::All;
-            }
+            let dirty = match offset {
+                Some(offset) => shown_cells(doc, offset, &changes),
+                None if changes.is_empty() => Dirty::None,
+                None => Dirty::All,
+            };
             // Undo in reverse so a cell changed twice gets its first value back.
             changes.reverse();
             Ok(Applied {

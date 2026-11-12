@@ -240,6 +240,9 @@ l'indice de l'image **à partir de 0** (la première image vaut 0), comme dans l
 - **Tuiles sales** : toute édition de cases d'un calque qui porte un effet de mouvement allumé
   salit le calque entier sur la toile ; avec Trails, les vignettes et la pelure d'oignon des 8
   images suivantes sont refaites.
+  Exception (relecture finale, mesure du coût de la toile) : pendant un geste, la toile montre le
+  calque immobile, donc ne refait que les cases écrites ; la pelure d'oignon attend le relâcher
+  pour se refaire en entier.
 - **Apply** : le constructeur réécrit le découpage en blocs pour les effets de mouvement : grille
   calculée image par image, comparée à la précédente, sans garder plus que le nécessaire en
   mémoire. Borne à tenir et à noter dans l'État : figer Scatter animé sur 1 000 images de 200x100.
@@ -312,3 +315,4 @@ Wave et Jitter, puis Scatter, puis Trails, chacun vérifié avant le suivant, un
 | Calcul tout en entiers, tirage gelé par test | même GIF partout et pour toujours | aucun retour souhaitable |
 | Liste Add effect en deux groupes titrés, pas encore pilotée au clavier | huit entrées se lisent mieux groupées ; la mise au clavier est un reste déjà noté pour trois listes | la traiter dans ce lot |
 | Wavelength animée par paliers, comme Hold, Length et Seed (décidé à la relecture finale) | une longueur d'onde entière qui suivrait une courbe ferait sauter les lignes du bas à chaque pas entier | passer `held` à faux dans la déclaration de Wave (rendus déjà enregistrés inchangés) |
+| Pendant un geste sur un calque en mouvement, la pelure d'oignon se met à jour au relâcher, et la toile garde un cache des grilles lues par Trails (décidé à la relecture finale) | un segment de trait refaisait toute la toile et la pelure à chaque image (144 ms en natif sur la référence) ; mesuré dans Edge sous 40 ms | `Surface::sync` (toile) : prendre les changements de la pelure à chaque image et passer `None` comme cache |

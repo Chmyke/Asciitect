@@ -360,8 +360,12 @@ fn under(effects: Vec<asciitect_core::LiveEffect>) -> asciitect_core::Session {
     s.set_tool(Tool::Pencil);
     s.brush.glyph = Some(GlyphId(1));
     s.take_dirty();
+    s.take_changes(OTHER);
     s
 }
+
+/// A view other than the canvas (the onion skin, the thumbnails): it shows every layer moving.
+const OTHER: asciitect_core::ViewId = asciitect_core::ViewId(1);
 
 fn effect(effect: asciitect_core::effects::Effect) -> asciitect_core::LiveEffect {
     asciitect_core::LiveEffect::new(effect)
@@ -380,8 +384,20 @@ fn an_edit_under_a_motion_effect_dirties_the_whole_canvas() {
         assert!(s.doc().moves(0), "{moving:?}");
         s.pointer_down(1, 1);
         s.pointer_up(1, 1);
+        // Under the gesture the canvas shows the layer still: the cell where it is drawn (the
+        // canvas redraws everything when the layer moves again, at the release).
         assert_eq!(
             s.take_dirty(),
+            Dirty::Cells(asciitect_core::CellRect {
+                x: 1,
+                y: 1,
+                w: 1,
+                h: 1
+            }),
+            "{moving:?}: the canvas, held still"
+        );
+        assert_eq!(
+            s.take_changes(OTHER),
             Dirty::All,
             "{moving:?}: the cell shows elsewhere"
         );

@@ -8,7 +8,7 @@ mod transport;
 use crate::editor::Editor;
 use asciitect_text::TimelineText;
 use eframe::egui::{self, Ui};
-pub use onion::{OnionSpan, onion_image, onion_region};
+pub use onion::{OnionSpan, onion_image, onion_image_cached, onion_region, onion_region_cached};
 pub use playback::Playback;
 pub use selection::FrameSelection;
 pub use transport::DurationUnit;

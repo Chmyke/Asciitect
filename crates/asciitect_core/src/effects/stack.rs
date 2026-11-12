@@ -55,8 +55,13 @@ pub fn shown<'a>(
     evaluate(stack, frame, cel_at, palette, font, false)
 }
 
-/// The longest trail a Trails reads, in frames: how far back a `MotionCache` keeps grids.
+/// The longest trail a Trails reads, in frames.
 const LONGEST_TRAIL: usize = 8;
+
+/// How far from the last frame asked a `MotionCache` keeps grids, on either side: what the
+/// Trails of a frame read, from any of the frames the onion skin shows around it (five on either
+/// side), so that the canvas and its onion skin, read back and forth, find them again.
+const REACH: usize = LONGEST_TRAIL + 5;
 
 /// Which stack a grid of a `MotionCache` was read through: the caller's name for it (the
 /// composition names it by the layer and the group it stops under), the length of the part of
@@ -65,8 +70,8 @@ type CacheKey = ((usize, Option<usize>), usize, usize);
 
 /// The grids that the effects before a Trails showed at recent frames, kept between calls to
 /// `shown_cached` by whoever reads a drawing frame after frame (an export), so that a Trails
-/// reads each earlier frame from here instead of evaluating it again. It holds the frames a
-/// Trails can still read from the last one asked (`LONGEST_TRAIL` back), nothing older.
+/// reads each earlier frame from here instead of evaluating it again. It holds the frames within
+/// `REACH` of the last one asked, nothing farther.
 /// INVARIANT: one cache serves one drawing as it is; the caller drops it when the drawing
 /// changes. It is never kept in `Document`.
 #[derive(Debug, Default)]
@@ -103,7 +108,7 @@ pub fn shown_cached<'a>(
     cache
         .grids
         .borrow_mut()
-        .retain(|&(_, _, at), _| at <= frame && at + LONGEST_TRAIL >= frame);
+        .retain(|&(_, _, at), _| at.abs_diff(frame) <= REACH);
     evaluate_with(
         stack,
         frame,
@@ -160,12 +165,26 @@ fn evaluate_with<'a>(
     past: bool,
     cache: Option<(&MotionCache, (usize, Option<usize>))>,
 ) -> Option<Grid> {
-    #[cfg(any(test, feature = "testing"))]
-    SHOWN.with(|count| count.set(count.get() + 1));
-    let mut grid = cel_at(frame)?.clone();
+    // What the first Trails reads of this frame, when the cache kept it: the effects before it
+    // are not evaluated again (a frame read twice, by the canvas then by its onion skin).
+    let kept = cache.filter(|_| !past).and_then(|(cache, id)| {
+        let first = stack
+            .iter()
+            .position(|l| l.on && l.effect == Effect::Trails)?;
+        let grid = cache.grids.borrow().get(&(id, first, frame)).cloned()?;
+        Some((first, grid))
+    });
+    let (start, mut grid) = match kept {
+        Some((first, grid)) => (first, (*grid).clone()),
+        None => {
+            #[cfg(any(test, feature = "testing"))]
+            SHOWN.with(|count| count.set(count.get() + 1));
+            (0, cel_at(frame)?.clone())
+        }
+    };
     // The colour effects met since the last motion effect, folded into one chain when one comes.
     let mut colours: Vec<&LiveEffect> = Vec::new();
-    for (i, &live) in stack.iter().enumerate() {
+    for (i, &live) in stack.iter().enumerate().skip(start) {
         if !live.on || (past && live.effect == Effect::Trails) {
             continue;
         }

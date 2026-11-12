@@ -1,6 +1,7 @@
 //! Onion skin is a disposable overlay, never part of the document or export.
+use asciitect_core::effects::MotionCache;
 use asciitect_core::{CellRect, CellShape, Document};
-use asciitect_render::{Image, render_reduced_only};
+use asciitect_render::{Image, render_reduced_cached};
 
 /// How many frames the onion skin shows before the current one and after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,13 +47,26 @@ pub fn onion_image(
     span: OnionSpan,
     only: Option<usize>,
 ) -> Option<Image> {
+    onion_image_cached(doc, frame, (shape, step), span, only, None)
+}
+
+/// `onion_image` (`look` is its `shape` and `step`), the earlier frames the Trails read coming
+/// from `cache` when there is one: the same image.
+pub fn onion_image_cached(
+    doc: &Document,
+    frame: usize,
+    look: (CellShape, u32),
+    span: OnionSpan,
+    only: Option<usize>,
+    cache: Option<&MotionCache>,
+) -> Option<Image> {
     let whole = CellRect {
         x: 0,
         y: 0,
         w: doc.cols(),
         h: doc.rows(),
     };
-    onion_region(doc, frame, whole, shape, step, span, only).map(|(_, _, image)| image)
+    onion_region_cached(doc, frame, whole, look, span, only, cache).map(|(_, _, image)| image)
 }
 
 /// The overlay of `rect` with cells of `shape`, reduced by `step`, and where it starts in the overlay: a tint where
@@ -71,39 +85,56 @@ pub fn onion_region(
     span: OnionSpan,
     only: Option<usize>,
 ) -> Option<(u32, u32, Image)> {
-    let (x, y, current) = render_reduced_only(doc, frame, rect, shape, step, only, None).ok()?;
+    onion_region_cached(doc, frame, rect, (shape, step), span, only, None)
+}
+
+/// `onion_region` (`look` is its `shape` and `step`), the earlier frames the Trails read coming
+/// from `cache` when there is one: the same image. The frames are read in order, the current one
+/// first, so that a cache serves each Trails' earlier frames from the frame read before.
+pub fn onion_region_cached(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    look: (CellShape, u32),
+    span: OnionSpan,
+    only: Option<usize>,
+    cache: Option<&MotionCache>,
+) -> Option<(u32, u32, Image)> {
+    let (shape, step) = look;
+    let render = |index| render_reduced_cached(doc, index, rect, shape, step, (only, None), cache);
+    let (x, y, current) = render(frame).ok()?;
     let mut overlay = Image {
         width: current.width,
         height: current.height,
         rgba: vec![0; current.rgba.len()],
     };
+    // Which frame holds each pixel: twice its distance, one less after the current frame, so the
+    // nearest frame wins and, at the same distance, the one after; `u8::MAX` for none yet.
+    let mut held = vec![u8::MAX; current.rgba.len() / 4];
     let farthest = span.before.max(span.after).min(OnionSpan::MAX) as usize;
-    // The farthest frames first, so the nearer ones paint over them.
-    for distance in (1..=farthest).rev() {
-        let alpha = ALPHAS[distance - 1];
-        let before = (distance <= span.before as usize)
-            .then(|| frame.checked_sub(distance))
-            .flatten();
-        let after = (distance <= span.after as usize && frame + distance < doc.frames().len())
-            .then_some(frame + distance);
-        for (index, [r, g, b]) in [(before, BEFORE), (after, AFTER)] {
-            let Some(index) = index else {
-                continue;
-            };
-            let tint = [r, g, b, alpha];
-            let (_, _, neighbor) =
-                render_reduced_only(doc, index, rect, shape, step, only, None).ok()?;
-            for ((out, pixel), now) in overlay
-                .rgba
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(neighbor.rgba.as_chunks::<4>().0)
-                .zip(current.rgba.as_chunks::<4>().0)
-            {
-                if pixel[3] != 0 && pixel != now {
-                    out.copy_from_slice(&tint);
-                }
+    let before = (1..=farthest.min(span.before as usize))
+        .rev()
+        .filter_map(|distance| Some((frame.checked_sub(distance)?, distance, false)));
+    let after = (1..=farthest.min(span.after as usize))
+        .filter(|distance| frame + distance < doc.frames().len())
+        .map(|distance| (frame + distance, distance, true));
+    for (index, distance, later) in before.chain(after) {
+        let [r, g, b] = if later { AFTER } else { BEFORE };
+        let tint = [r, g, b, ALPHAS[distance - 1]];
+        let rank = (2 * distance - usize::from(later)) as u8;
+        let (_, _, neighbor) = render(index).ok()?;
+        for (((out, pixel), now), holder) in overlay
+            .rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(neighbor.rgba.as_chunks::<4>().0)
+            .zip(current.rgba.as_chunks::<4>().0)
+            .zip(held.iter_mut())
+        {
+            if pixel[3] != 0 && pixel != now && rank < *holder {
+                out.copy_from_slice(&tint);
+                *holder = rank;
             }
         }
     }

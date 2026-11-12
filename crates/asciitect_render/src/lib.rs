@@ -10,7 +10,7 @@ use asciitect_text::ErrorText;
 
 mod reduced;
 mod thumbnail;
-pub use reduced::{render_reduced, render_reduced_only};
+pub use reduced::{render_reduced, render_reduced_cached, render_reduced_only};
 pub use thumbnail::render_thumbnail;
 
 /// Largest image the renderer will allocate, in pixels.
@@ -88,7 +88,7 @@ pub fn render_frame_cached(
     scale: u32,
     cache: &MotionCache,
 ) -> Result<Image, RenderError> {
-    let strata = doc.strata_rect_cached(frame, whole(doc), cache);
+    let strata = doc.strata_rect_cached(frame, whole(doc), None, None, cache);
     render_strata(doc, strata, scale)
 }
 
@@ -202,12 +202,30 @@ pub fn render_region_only(
     only: Option<usize>,
     still: Option<usize>,
 ) -> Result<Image, RenderError> {
+    render_region_cached(doc, frame, rect, shape, scale, (only, still), None)
+}
+
+/// `render_region_only` (`layers` is its `only` and `still`), the earlier frames the Trails read
+/// coming from `cache` when there is one (`Document::strata_rect_cached`): what the canvas
+/// draws, the same image as without the cache.
+pub fn render_region_cached(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    shape: CellShape,
+    scale: u32,
+    layers: (Option<usize>, Option<usize>),
+    cache: Option<&MotionCache>,
+) -> Result<Image, RenderError> {
+    let (only, still) = layers;
     if frame >= doc.frames().len() {
         return Err(RenderError::NoSuchFrame);
     }
-    let strata = doc
-        .strata_rect_still(frame, rect, only, still)
-        .ok_or(RenderError::OutsideCanvas)?;
+    let strata = match cache {
+        Some(cache) => doc.strata_rect_cached(frame, rect, only, still, cache),
+        None => doc.strata_rect_still(frame, rect, only, still),
+    }
+    .ok_or(RenderError::OutsideCanvas)?;
     layered(strata, |grid| {
         render_grid(grid, &doc.font, shape, &doc.palette, scale)
     })

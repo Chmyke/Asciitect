@@ -2,6 +2,7 @@
 //! INVARIANTS: Integer and deterministic; a block shows ink if any of its pixels does, so a
 //! line one pixel wide never vanishes.
 
+use asciitect_core::effects::MotionCache;
 use asciitect_core::{CellGeometry, CellRect, CellShape, Document};
 
 use crate::{Image, MAX_PIXELS, RenderError, glyph_lit};
@@ -33,6 +34,21 @@ pub fn render_reduced_only(
     only: Option<usize>,
     still: Option<usize>,
 ) -> Result<(u32, u32, Image), RenderError> {
+    render_reduced_cached(doc, frame, rect, shape, step, (only, still), None)
+}
+
+/// `render_reduced_only` (`layers` is its `only` and `still`), the earlier frames the Trails read
+/// coming from `cache` when there is one (`Document::strata_rect_cached`): the same image.
+pub fn render_reduced_cached(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    shape: CellShape,
+    step: u32,
+    layers: (Option<usize>, Option<usize>),
+    cache: Option<&MotionCache>,
+) -> Result<(u32, u32, Image), RenderError> {
+    let (only, still) = layers;
     if step == 0 {
         return Err(RenderError::BadScale);
     }
@@ -40,7 +56,7 @@ pub fn render_reduced_only(
     let (cw, ch) = (geometry.cell_w, geometry.cell_h);
     if step == 1 {
         // The same pixels, by the renderer that paints each glyph row once.
-        let image = crate::render_region_only(doc, frame, rect, shape, 1, only, still)?;
+        let image = crate::render_region_cached(doc, frame, rect, shape, 1, (only, still), cache)?;
         return Ok((rect.x * cw, rect.y * ch, image));
     }
     if frame >= doc.frames().len() {
@@ -67,9 +83,11 @@ pub fn render_reduced_only(
         w: (right.saturating_sub(1) / cw + 1).saturating_sub(first_x),
         h: (bottom.saturating_sub(1) / ch + 1).saturating_sub(first_y),
     };
-    let strata = doc
-        .strata_rect_still(frame, cells, only, still)
-        .ok_or(RenderError::OutsideCanvas)?;
+    let strata = match cache {
+        Some(cache) => doc.strata_rect_cached(frame, cells, only, still, cache),
+        None => doc.strata_rect_still(frame, cells, only, still),
+    }
+    .ok_or(RenderError::OutsideCanvas)?;
     let (width, height) = (x1 - x0, y1 - y0);
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(RenderError::TooLarge);

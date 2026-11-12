@@ -1,7 +1,8 @@
 //! What to send to the screen after an edit: the whole frame, or only what changed.
 
+use asciitect_core::effects::MotionCache;
 use asciitect_core::{CellGeometry, CellRect, CellShape, Dirty, Document};
-use asciitect_render::{Image, render_reduced_only, render_region_only};
+use asciitect_render::{Image, render_reduced_cached, render_region_cached};
 use eframe::egui::ColorImage;
 
 /// `image` as a graphics card gets it.
@@ -103,59 +104,47 @@ pub fn update_for_only(
     only: Option<usize>,
     still: Option<usize>,
 ) -> Option<Update> {
-    if step > 1 {
-        return reduced_update(doc, shape, frame, dirty, step, only, still);
-    }
+    update_for_cached(doc, (shape, step), frame, dirty, (only, still), None)
+}
+
+/// `update_for_only` (`look` is its `shape` and `step`, `layers` its `only` and `still`), the
+/// earlier frames the Trails read coming from `cache` when there is one: the same pixels. One
+/// cache serves every region of the update.
+pub fn update_for_cached(
+    doc: &Document,
+    look: (CellShape, u32),
+    frame: usize,
+    dirty: Dirty,
+    layers: (Option<usize>, Option<usize>),
+    cache: Option<&MotionCache>,
+) -> Option<Update> {
+    let (shape, step) = look;
     let geometry = CellGeometry::of(&doc.font, shape);
-    let patch = |rect: CellRect| {
+    // A block of the reduced texture, or the pixels of the cells at scale 1, and where it starts.
+    let region = |rect: CellRect| -> Option<Patch> {
+        if step > 1 {
+            let (x, y, image) =
+                render_reduced_cached(doc, frame, rect, shape, step, layers, cache).ok()?;
+            return Some(Patch { x, y, image });
+        }
         Some(Patch {
             x: rect.x * geometry.cell_w,
             y: rect.y * geometry.cell_h,
-            image: render_region_only(doc, frame, rect, shape, 1, only, still).ok()?,
+            image: render_region_cached(doc, frame, rect, shape, 1, layers, cache).ok()?,
         })
     };
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_region_only(doc, frame, whole(doc), shape, 1, only, still)
-            .ok()
-            .map(Update::Full),
-        Dirty::Cells(rect) => {
-            let Patch { x, y, image } = patch(rect)?;
+        Dirty::All => region(whole(doc)).map(|patch| Update::Full(patch.image)),
+        // A reduced texture patches the blocks that touch the cells.
+        Dirty::Cells(rect) if step == 1 => {
+            let Patch { x, y, image } = region(rect)?;
             Some(Update::Patch { x, y, image })
         }
-        Dirty::Tiles(_) => {
-            let patches = dirty
-                .regions(doc.cols(), doc.rows())
-                .map(patch)
-                .collect::<Option<Vec<_>>>()?;
-            Some(Update::Patches(patches))
-        }
-    }
-}
-
-/// `update_for` of a reduced texture: the blocks that touch what changed.
-fn reduced_update(
-    doc: &Document,
-    shape: CellShape,
-    frame: usize,
-    dirty: Dirty,
-    step: u32,
-    only: Option<usize>,
-    still: Option<usize>,
-) -> Option<Update> {
-    match dirty {
-        Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_reduced_only(doc, frame, whole(doc), shape, step, only, still)
-            .ok()
-            .map(|(_, _, image)| Update::Full(image)),
         Dirty::Cells(_) | Dirty::Tiles(_) => {
             let patches = dirty
                 .regions(doc.cols(), doc.rows())
-                .map(|rect| {
-                    let (x, y, image) =
-                        render_reduced_only(doc, frame, rect, shape, step, only, still).ok()?;
-                    Some(Patch { x, y, image })
-                })
+                .map(region)
                 .collect::<Option<Vec<_>>>()?;
             Some(Update::Patches(patches))
         }

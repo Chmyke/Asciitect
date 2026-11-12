@@ -256,6 +256,56 @@ const READS = `(() => {
   }
 })()`;
 
+/**
+ * Times each frame of the page: the time spent in each requestAnimationFrame callback, where egui runs
+ * a frame (the canvas brought up to date and uploaded, the window drawn), into `window.__frames`.
+ * It wraps the browser's own entry point; nothing in the program exists for it.
+ */
+const FRAME_TIMER = `(() => {
+  window.__frames = [];
+  const request = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => request((time) => {
+    const start = performance.now();
+    try { callback(time); } finally { window.__frames.push(performance.now() - start); }
+  });
+})()`;
+
+/**
+ * Writes the motion reference of R5c as the program reads it: 200 x 100 cells, 100 frames of 40 ms,
+ * two full layers (one cell in three empty) each carrying Wave, Scatter with Amount keyed from 0 to 100
+ * and Trails of Length 8, and an empty layer on top without effects; the palette and the font of
+ * animation.asciitect. The cells are those of crates/asciitect_app/tests/canvas_timing.rs.
+ */
+function writeMotionReference(path) {
+  const animation = readFileSync(ANIMATION, 'utf8').split('\n');
+  const head = animation.slice(animation.findIndex((l) => l.startsWith('palette')), animation.findIndex((l) => l.startsWith('layers')));
+  const lines = ['asciitect 8', 'canvas 200 100', 'cells native', 'mirror - -', ...head, 'layers 3'];
+  for (const name of ['bottom', 'top']) {
+    lines.push(`layer visible unlocked ${name}`, 'effect wave on', 'effect scatter on', 'param 0 key 0 0 linear', 'param 0 key 99 100 linear', 'effect trails on', 'param 0 value 8');
+  }
+  lines.push('layer visible unlocked still', 'frames 100');
+  for (let f = 0; f < 100; f++) lines.push('frame 40');
+  lines.push('tags 0');
+  const empty = '  ' + Array(200).fill('.').join(' ');
+  for (let f = 0; f < 100; f++) {
+    for (let layer = 0; layer < 3; layer++) {
+      lines.push(`cel ${layer} ${f}`);
+      for (let y = 0; y < 100; y++) {
+        if (layer === 2) { lines.push(empty); continue; }
+        const row = [];
+        for (let x = 0; x < 200; x++) {
+          const n = x + y + f + layer;
+          if (n % 3 === 0) { row.push('.'); continue; }
+          const bg = layer === 0 || x % 2 === 0 ? String(Math.floor(n / 3) % 16) : '-';
+          row.push(`${33 + (n % 60)}:${n % 16}:${bg}`);
+        }
+        lines.push('  ' + row.join(' '));
+      }
+    }
+  }
+  writeFileSync(path, lines.join('\n') + '\n');
+}
+
 export async function fileScenarios(kit) {
   const { scenario, check, noisy, press, letter, titleBecomes, waitState, stroke, main, CTRL, cli } = kit;
   const folders = [];
@@ -1044,6 +1094,77 @@ export async function fileScenarios(kit) {
       identical('the GIF, Scatter, Trails, Jitter and Wave included, is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
     }
     check('Export closed the window (the page is as before)', within(await still(b), plain));
+    silent(b);
+  });
+
+  // The cost of the canvas on the motion reference of R5c (the drawing of
+  // crates/asciitect_app/tests/canvas_timing.rs, written here rather than kept in the repository: some
+  // thirty megabytes). Each frame of the page is timed inside requestAnimationFrame, where egui updates
+  // the canvas, uploads it and draws the window: the budget is 40 ms, a frame of 25 per second.
+  await fileScenario('the motion reference plays and takes strokes within 40 ms a frame', {
+    inject: [FRAME_TIMER, `try { localStorage.setItem('asciitect-preferences', 'asciitect-preferences 1\\nonion 1\\nonion-before 5\\nonion-after 5\\n'); } catch {}`],
+  }, async (page) => {
+    const { b } = page;
+    const file = page.path('motion-reference.asciitect');
+    writeMotionReference(file);
+    ran('asciitect-cli check reads the motion reference', run('check', file));
+    await page.choose(file, () => ctrl(b, 'o'));
+    let title;
+    for (let i = 0; i < 600 && title !== 'motion-reference - Asciitect'; i++) { title = await b.eval('document.title'); await sleep(100); }
+    check('the motion reference is open', title === 'motion-reference - Asciitect', title);
+    await sleep(2000);
+    /** The `count` slowest frames timed since the last call, in ms: their median and the slowest. */
+    const slowest = async (count) => {
+      const times = (await b.eval('window.__frames.splice(0)')).sort((x, y) => y - x).slice(0, count);
+      return { median: times[Math.floor(times.length / 2)] ?? 0, max: times[0] ?? 0, frames: times.length };
+    };
+    const shown = ({ median, max, frames }) => `median ${median.toFixed(1)} ms, slowest ${max.toFixed(1)} ms over ${frames} frames`;
+    // (1) Playback: the frame changes every 40 ms; the slowest third of the page's frames are those
+    // that drew a new one.
+    await b.eval('window.__frames.length = 0');
+    await press(b, ' ', 'Space', 32, 8);
+    await sleep(4000);
+    await press(b, ' ', 'Space', 32, 8);
+    const played = await b.eval('window.__frames.length');
+    const playback = await slowest(Math.max(1, Math.floor(played / 3)));
+    console.log(`  playback of the motion reference: ${shown(playback)}`);
+    check('a frame of playback of the motion reference takes under 40 ms (median of the frames that drew one)', playback.median < 40 && playback.frames >= 20, shown(playback));
+    await sleep(500);
+    // A stroke of `moves` segments, one a frame, on the current layer.
+    const strokeOf = async (moves) => {
+      const [x, y] = [420, 200];
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await sleep(300);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(300);
+      await b.eval('window.__frames.length = 0');
+      for (let i = 1; i <= moves; i++) {
+        await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + i * 8, y, button: 'left', buttons: 1 });
+        await sleep(80);
+      }
+      const segments = await slowest(moves);
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + moves * 8, y, button: 'left', clickCount: 1 });
+      await sleep(1000);
+      return segments;
+    };
+    // What a frame costs when the drawing does not change: the pointer passing over the canvas.
+    await b.eval('window.__frames.length = 0');
+    for (let i = 1; i <= 20; i++) {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 420 + i * 8, y: 260, button: 'none' });
+      await sleep(80);
+    }
+    console.log(`  the pointer passing over the canvas, nothing drawn: ${shown(await slowest(20))}`);
+    // (3) The top layer, still, above the two moving ones.
+    for (let i = 0; i < 3; i++) await key(b, 'PageUp', 'PageUp', 33);
+    const above = await strokeOf(20);
+    console.log(`  stroke on a still layer above moving ones, onion skin at span 5: ${shown(above)}`);
+    check('a stroke segment on a still layer above moving ones takes under 40 ms, onion skin at span 5', above.median < 40, shown(above));
+    // (2) A moving layer, held still under the stroke.
+    await key(b, 'PageDown', 'PageDown', 34);
+    const moving = await strokeOf(20);
+    console.log(`  stroke on a moving layer, onion skin at span 5: ${shown(moving)}`);
+    check('a stroke segment on a moving layer takes under 40 ms, onion skin at span 5', moving.median < 40, shown(moving));
+    check('the drawing took the strokes (a star in the title)', (await b.eval('document.title')) === 'motion-reference * - Asciitect', await b.eval('document.title'));
     silent(b);
   });
 

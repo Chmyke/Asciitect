@@ -686,7 +686,10 @@ fn a_motion_cache_evaluates_each_layer_once_per_frame_in_order() {
     let cache = MotionCache::default();
     let before = shown_builds();
     let cached: Vec<_> = (0..12)
-        .map(|frame| d.strata_rect_cached(frame, whole(&d), &cache).unwrap())
+        .map(|frame| {
+            d.strata_rect_cached(frame, whole(&d), None, None, &cache)
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         shown_builds() - before,
@@ -700,8 +703,20 @@ fn a_motion_cache_evaluates_each_layer_once_per_frame_in_order() {
             "frame {frame}"
         );
     }
-    // Only the frames a Trails can still read are kept: at most nine per stack.
-    assert!(cache.len() <= 2 * 9, "{}", cache.len());
+    // Only the frames within reach of the last one asked are kept (13 back, read in order):
+    // at most fourteen per stack.
+    assert!(cache.len() <= 2 * 14, "{}", cache.len());
+    // A frame read again (the canvas, then its onion skin) evaluates nothing.
+    let before = shown_builds();
+    for frame in [11, 10, 11, 4] {
+        assert_eq!(
+            d.strata_rect_cached(frame, whole(&d), None, None, &cache)
+                .unwrap(),
+            cached[frame],
+            "frame {frame} again"
+        );
+    }
+    assert_eq!(shown_builds() - before, 0, "read again from the cache");
 }
 
 #[test]
@@ -710,7 +725,8 @@ fn a_motion_cache_read_out_of_order_gives_what_no_cache_gives() {
     let cache = MotionCache::default();
     for frame in [11, 0, 5, 6, 3, 11, 10, 2] {
         assert_eq!(
-            d.strata_rect_cached(frame, whole(&d), &cache).unwrap(),
+            d.strata_rect_cached(frame, whole(&d), None, None, &cache)
+                .unwrap(),
             d.strata_rect(frame, whole(&d), None).unwrap(),
             "frame {frame}"
         );
@@ -730,7 +746,8 @@ fn a_motion_cache_never_keeps_a_grid_that_holds_a_trail() {
     let cache = MotionCache::default();
     for frame in 0..12 {
         assert_eq!(
-            d.strata_rect_cached(frame, whole(&d), &cache).unwrap(),
+            d.strata_rect_cached(frame, whole(&d), None, None, &cache)
+                .unwrap(),
             d.strata_rect(frame, whole(&d), None).unwrap(),
             "frame {frame}"
         );
@@ -753,7 +770,10 @@ fn a_motion_cache_reads_the_trails_of_a_group_as_no_cache_does() {
     let cache = MotionCache::default();
     let before = shown_builds();
     let cached: Vec<_> = (0..12)
-        .map(|frame| d.strata_rect_cached(frame, whole(&d), &cache).unwrap())
+        .map(|frame| {
+            d.strata_rect_cached(frame, whole(&d), None, None, &cache)
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         shown_builds() - before,
@@ -767,5 +787,5 @@ fn a_motion_cache_reads_the_trails_of_a_group_as_no_cache_does() {
             "frame {frame}"
         );
     }
-    assert!(cache.len() <= 2 * 9, "{}", cache.len());
+    assert!(cache.len() <= 2 * 14, "{}", cache.len());
 }

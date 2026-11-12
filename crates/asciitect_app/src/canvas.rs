@@ -1,6 +1,7 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Combine, Dirty, LayerHandle, ViewId};
+use asciitect_core::effects::MotionCache;
+use asciitect_core::{Button, Combine, Dirty, Font, LayerHandle, Palette, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions,
@@ -8,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::editor::Editor;
-use crate::frame::{Display, Update, color_image, display, update_for_only};
+use crate::frame::{Display, Update, color_image, display, update_for_cached};
 use crate::view::{self, View};
 use crate::{mirror_axis, resize, theme};
 use asciitect_text::{LayerText, Phrase, ToolText};
@@ -79,6 +80,43 @@ pub struct Surface {
     reference: crate::reference::ReferenceTexture,
     /// Where the drawing stays while the canvas area takes another height.
     anchor: Option<Anchor>,
+    /// The grids the Trails of the drawing read at recent frames, shared by the canvas and the
+    /// onion skin from one update and one frame of playback to the next.
+    motion: Motion,
+}
+
+/// A `MotionCache` for the drawing as it was when the cache was started: the session's motion
+/// revision, palette and font then (a colour effect reads the palette, a glyph effect the font,
+/// and a preview of either changes no revision). Any other drawing starts it again; cells written
+/// on a layer that does not move keep it.
+#[derive(Default)]
+struct Motion {
+    cache: MotionCache,
+    drawing: Option<(u64, Palette, Font)>,
+}
+
+impl Motion {
+    /// The cache, emptied first unless it was filled for the drawing of `session`.
+    fn of(&mut self, session: &asciitect_core::Session) -> &MotionCache {
+        let doc = session.doc();
+        let same = self
+            .drawing
+            .as_ref()
+            .is_some_and(|(revision, palette, font)| {
+                *revision == session.motion_revision()
+                    && *palette == doc.palette
+                    && *font == doc.font
+            });
+        if !same {
+            self.cache = MotionCache::default();
+            self.drawing = Some((
+                session.motion_revision(),
+                doc.palette.clone(),
+                doc.font.clone(),
+            ));
+        }
+        &self.cache
+    }
 }
 
 /// The drawing held in place on screen: the centre of the canvas area and the pan when it was
@@ -128,22 +166,35 @@ impl Surface {
         frame: usize,
         onion: (Filled, crate::animation::OnionSpan),
         changes: Dirty,
+        cache: &MotionCache,
     ) {
         let (filled, span) = onion;
-        let (shape, step, options) = (filled.display.shape, filled.display.step, filled.options);
+        let (look, options) = ((filled.display.shape, filled.display.step), filled.options);
         if self.onion_texture.is_none() || self.onion_shown != Some(onion) || changes == Dirty::All
         {
             self.onion_shown = Some(onion);
-            self.onion_texture =
-                crate::animation::onion_image(doc, frame, shape, step, span, filled.only)
-                    // text-ok: the name of the texture
-                    .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
+            self.onion_texture = crate::animation::onion_image_cached(
+                doc,
+                frame,
+                look,
+                span,
+                filled.only,
+                Some(cache),
+            )
+            // text-ok: the name of the texture
+            .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
             for rect in changes.regions(doc.cols(), doc.rows()) {
-                if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shape, step, span, filled.only)
-                {
+                if let Some((x, y, image)) = crate::animation::onion_region_cached(
+                    doc,
+                    frame,
+                    rect,
+                    look,
+                    span,
+                    filled.only,
+                    Some(cache),
+                ) {
                     texture.set_partial([x as usize, y as usize], color_image(&image), options);
                 }
             }
@@ -157,8 +208,14 @@ impl Surface {
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
-        let onion_changes = editor.session.take_changes(ONION_VIEW);
         self.floating.sync(&mut editor.session);
+        let still = editor.session.still_layer();
+        // The onion skin shows the other frames as they play: never still. While a gesture holds
+        // a moving layer still, it waits for the release to catch up with the changes in one go:
+        // a stroke there changes every frame its Trails reach.
+        let onion_changes = (self.onion.is_some()
+            && (still.is_none() || self.onion_texture.is_none()))
+        .then(|| editor.session.take_changes(ONION_VIEW));
         let shape = editor.shown_shape();
         let doc = editor.session.doc();
         let shown = display(doc, shape, max_side);
@@ -169,7 +226,7 @@ impl Surface {
             // A layer in solo is the only one the canvas shows, whatever its eye says. The filter
             // lives here: the drawing, the previews and the exports keep every visible layer.
             only: editor.session.solo(),
-            still: still_layer(&editor.session),
+            still,
         };
         // A first texture, or a canvas shown at another size, in other cells or with other
         // filters, needs the whole image: the graphics card takes the filters from an upload.
@@ -180,25 +237,28 @@ impl Surface {
         };
         self.shown = Some(filled);
         let frame = editor.session.frame();
-        if let Some(span) = self.onion {
-            // The onion skin shows the other frames as they play: never still.
-            let onion = Filled {
-                still: None,
-                ..filled
-            };
-            self.sync_onion(ctx, doc, frame, (onion, span), onion_changes);
-        } else {
-            self.onion_texture = None;
-        }
-        let update = update_for_only(
+        let mut motion = std::mem::take(&mut self.motion);
+        let cache = motion.of(&editor.session);
+        let update = update_for_cached(
             doc,
-            shape,
+            (shape, shown.step),
             frame,
             dirty,
-            shown.step,
-            filled.only,
-            filled.still,
+            (filled.only, filled.still),
+            Some(cache),
         );
+        match (self.onion, onion_changes) {
+            (Some(span), Some(changes)) => {
+                let onion = Filled {
+                    still: None,
+                    ..filled
+                };
+                self.sync_onion(ctx, doc, frame, (onion, span), changes, cache);
+            }
+            (Some(_), None) => {}
+            (None, _) => self.onion_texture = None,
+        }
+        self.motion = motion;
         match update {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), options),
@@ -236,14 +296,6 @@ impl Surface {
         }
         Some(shown.size)
     }
-}
-
-/// The layer the canvas shows without its motion effects: the current one, while a gesture holds
-/// it and a motion effect moves it, so that the tools write where the cells are seen. A layer
-/// that does not move costs nothing new.
-fn still_layer(session: &asciitect_core::Session) -> Option<usize> {
-    let layer = session.layer();
-    (session.holding() && session.doc().moves(layer)).then_some(layer)
 }
 
 impl Surface {
@@ -1384,5 +1436,171 @@ mod tests {
             vec![(None, [1028, 4])],
             "uploaded at half size"
         );
+    }
+
+    /// The pixels of each texture as the uploads since the last call left them.
+    fn take_each(
+        ctx: &egui::Context,
+        screens: &mut std::collections::HashMap<egui::TextureId, Screen>,
+    ) {
+        let mut delta = ctx.tex_manager().write().take_delta();
+        for (id, images) in &delta.set {
+            if *id == egui::TextureId::default() {
+                continue;
+            }
+            let screen = screens.entry(*id).or_insert_with(Screen::new);
+            for sent in images {
+                let egui::ImageData::Color(image) = &sent.image;
+                match sent.pos {
+                    None => {
+                        screen.width = image.size[0];
+                        screen.pixels = image.pixels.clone();
+                    }
+                    Some([x, y]) => {
+                        for row in 0..image.size[1] {
+                            let from = row * image.size[0];
+                            let to = (y + row) * screen.width + x;
+                            screen.pixels[to..to + image.size[0]]
+                                .copy_from_slice(&image.pixels[from..from + image.size[0]]);
+                        }
+                    }
+                }
+            }
+        }
+        delta.clear();
+    }
+
+    /// Two full layers over twelve frames, each with Wave, Scatter and Trails, and an empty
+    /// layer on top without effects.
+    fn moving_editor() -> Editor {
+        use asciitect_core::effects::{Effect, ParamValue, at};
+        use asciitect_core::{Cell, ColorId, Document, GlyphId, Ink, LiveEffect};
+        let mut doc = Document::new(12, 6, asciitect_io::default_font()).unwrap();
+        doc.add_layer("top");
+        for _ in 1..12 {
+            doc.add_frame(40);
+        }
+        for frame in 0..12 {
+            for layer in 0..2 {
+                let grid = doc.cel_mut(layer, frame).unwrap();
+                for y in 0..6 {
+                    for x in 0..12 {
+                        let n = (x + y + frame as i32 + layer as i32) as u32;
+                        if !n.is_multiple_of(3) {
+                            let cell = Cell {
+                                ink: Some(Ink {
+                                    glyph: GlyphId(33 + n % 60),
+                                    fg: ColorId(n % 16),
+                                }),
+                                bg: (x % 2 == 0).then_some(ColorId((n / 3) % 16)),
+                            };
+                            grid.set(x, y, cell);
+                        }
+                    }
+                }
+            }
+        }
+        for layer in 0..2 {
+            let mut scatter = LiveEffect::new(Effect::Scatter);
+            assert!(scatter.set(at::scatter::AMOUNT, Some(0), ParamValue::Number(0)));
+            assert!(scatter.set(at::scatter::AMOUNT, Some(11), ParamValue::Number(100)));
+            assert!(scatter.set(at::scatter::DISTANCE, None, ParamValue::Number(2)));
+            let mut trails = LiveEffect::new(Effect::Trails);
+            assert!(trails.set(at::trails::LENGTH, None, ParamValue::Number(8)));
+            doc.layer_mut(layer).unwrap().motion.effects =
+                vec![LiveEffect::new(Effect::Wave), scatter, trails];
+        }
+        doc.add_layer("still");
+        doc.validate().unwrap();
+        Editor::new(doc)
+    }
+
+    #[test]
+    fn the_canvas_and_its_onion_read_through_the_motion_cache_as_without_it() {
+        use crate::animation::{OnionSpan, onion_image};
+        use asciitect_render::render_region_only;
+        let ctx = egui::Context::default();
+        let mut editor = moving_editor();
+        let span = OnionSpan {
+            before: 2,
+            after: 2,
+        };
+        let mut surface = Surface {
+            onion: Some(span),
+            ..Surface::default()
+        };
+        let mut screens = std::collections::HashMap::new();
+        // What the canvas and the onion skin must show, rendered afresh without a cache.
+        let fresh = |editor: &Editor, still: Option<usize>| {
+            let doc = editor.session.doc();
+            let (frame, shape) = (editor.session.frame(), editor.shown_shape());
+            let whole = asciitect_core::CellRect {
+                x: 0,
+                y: 0,
+                w: doc.cols(),
+                h: doc.rows(),
+            };
+            let canvas = render_region_only(doc, frame, whole, shape, 1, None, still).unwrap();
+            let onion = onion_image(doc, frame, shape, 1, span, None).unwrap();
+            (color_image(&canvas).pixels, color_image(&onion).pixels)
+        };
+        // Syncs, checks the canvas against a fresh render, and gives the onion skin's pixels on
+        // screen and fresh.
+        let mut check = |surface: &mut Surface, editor: &mut Editor, still, what: &str| {
+            surface.sync(&ctx, editor);
+            take_each(&ctx, &mut screens);
+            let (canvas, onion) = fresh(editor, still);
+            let canvas_id = surface.texture.as_ref().unwrap().id();
+            let onion_id = surface.onion_texture.as_ref().unwrap().id();
+            assert!(screens[&canvas_id].pixels == canvas, "canvas, {what}");
+            (screens[&onion_id].pixels.clone(), onion)
+        };
+        // Playback, then a jump back.
+        for frame in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 3] {
+            editor.session.set_frame(frame);
+            let (shown, onion) = check(&mut surface, &mut editor, None, &format!("frame {frame}"));
+            assert!(shown == onion, "onion skin of frame {frame}");
+        }
+        // A stroke on a moving layer: the canvas shows it still, the onion skin waits for the
+        // release.
+        editor.session.set_frame(6);
+        editor.session.set_layer(1);
+        let (before, _) = check(&mut surface, &mut editor, None, "before the stroke");
+        let drawing = editor.session.doc().cel(1, 6).unwrap().clone();
+        editor.session.pointer_down(2, 2);
+        assert_eq!(editor.session.still_layer(), Some(1));
+        let (shown, _) = check(&mut surface, &mut editor, Some(1), "press");
+        assert!(shown == before, "the onion skin waits, press");
+        for x in 3..7 {
+            editor.session.pointer_drag(x, 2);
+            let (shown, _) = check(&mut surface, &mut editor, Some(1), &format!("drag to {x}"));
+            assert!(shown == before, "the onion skin waits, drag to {x}");
+        }
+        editor.session.pointer_up(6, 2);
+        assert_ne!(
+            editor.session.doc().cel(1, 6).unwrap(),
+            &drawing,
+            "the stroke drew"
+        );
+        let (shown, onion) = check(&mut surface, &mut editor, None, "release");
+        assert!(shown == onion, "onion skin at the release");
+        assert!(shown != before, "the onion skin caught up with the stroke");
+        // A stroke on the still layer above: both follow at each segment.
+        editor.session.set_layer(2);
+        editor.session.pointer_down(1, 4);
+        assert_eq!(editor.session.still_layer(), None);
+        for x in 2..6 {
+            editor.session.pointer_drag(x, 4);
+            let (shown, onion) = check(
+                &mut surface,
+                &mut editor,
+                None,
+                &format!("drag above to {x}"),
+            );
+            assert!(shown == onion, "onion skin, drag above to {x}");
+        }
+        editor.session.pointer_up(5, 4);
+        let (shown, onion) = check(&mut surface, &mut editor, None, "release above");
+        assert!(shown == onion, "onion skin, release above");
     }
 }
