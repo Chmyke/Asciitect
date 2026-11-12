@@ -1627,4 +1627,65 @@ mod tests {
         let (shown, onion) = check(&mut surface, &mut editor, None, "release above");
         assert!(shown == onion, "onion skin, release above");
     }
+
+    #[test]
+    fn a_gesture_on_a_moving_layer_between_two_updates_leaves_the_canvas_right() {
+        use asciitect_core::{Button, Tool};
+        use asciitect_render::render_region_only;
+        let ctx = egui::Context::default();
+        let mut editor = moving_editor();
+        let mut surface = Surface::default();
+        let mut screens = std::collections::HashMap::new();
+        // Syncs and checks the canvas against a fresh render of the drawing, moving.
+        let mut check = |surface: &mut Surface, editor: &mut Editor, what: &str| {
+            surface.sync(&ctx, editor);
+            take_each(&ctx, &mut screens);
+            let doc = editor.session.doc();
+            let (frame, shape) = (editor.session.frame(), editor.shown_shape());
+            let whole = asciitect_core::CellRect {
+                x: 0,
+                y: 0,
+                w: doc.cols(),
+                h: doc.rows(),
+            };
+            let fresh = render_region_only(doc, frame, whole, shape, 1, None, None).unwrap();
+            let id = surface.texture.as_ref().unwrap().id();
+            assert!(screens[&id].pixels == color_image(&fresh).pixels, "{what}");
+        };
+        editor.session.set_frame(6);
+        editor.session.set_layer(1);
+        check(&mut surface, &mut editor, "before");
+        // A click whose press and release come in one frame (`gestures`).
+        for y in 0..6 {
+            let drawing = editor.session.doc().cel(1, 6).unwrap().clone();
+            editor.session.pointer_down_by(Button::Left, 2, y);
+            editor.session.pointer_up_by(Button::Left, 2, y);
+            assert_ne!(editor.session.doc().cel(1, 6).unwrap(), &drawing, "drew");
+            check(
+                &mut surface,
+                &mut editor,
+                &format!("a click in one frame at row {y}"),
+            );
+        }
+        // Enter with a one-shot tool at the cell cursor.
+        editor.session.tool = Tool::Fill;
+        let drawing = editor.session.doc().cel(1, 6).unwrap().clone();
+        let mut cursor = crate::key_cursor::KeyCursor {
+            at: Some((9, 4)),
+            pressed: None,
+        };
+        cursor.press(&mut editor.session, Button::Left);
+        assert_ne!(editor.session.doc().cel(1, 6).unwrap(), &drawing, "filled");
+        check(&mut surface, &mut editor, "Enter with Fill");
+        // A stroke cut short by a change of frame, then one cancelled.
+        editor.session.tool = Tool::Pencil;
+        editor.session.pointer_down(1, 5);
+        editor.session.pointer_drag(4, 5);
+        editor.session.set_frame(5);
+        check(&mut surface, &mut editor, "a stroke ended by another frame");
+        editor.session.pointer_down(1, 3);
+        editor.session.pointer_drag(4, 3);
+        editor.session.cancel_pointer_gesture();
+        check(&mut surface, &mut editor, "a stroke cancelled");
+    }
 }

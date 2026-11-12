@@ -384,17 +384,12 @@ fn an_edit_under_a_motion_effect_dirties_the_whole_canvas() {
         assert!(s.doc().moves(0), "{moving:?}");
         s.pointer_down(1, 1);
         s.pointer_up(1, 1);
-        // Under the gesture the canvas shows the layer still: the cell where it is drawn (the
-        // canvas redraws everything when the layer moves again, at the release).
+        // Under the gesture the canvas showed the layer still and was told only of the cell;
+        // released before it asked, the layer moves again: everything is redrawn.
         assert_eq!(
             s.take_dirty(),
-            Dirty::Cells(asciitect_core::CellRect {
-                x: 1,
-                y: 1,
-                w: 1,
-                h: 1
-            }),
-            "{moving:?}: the canvas, held still"
+            Dirty::All,
+            "{moving:?}: the canvas, moving again"
         );
         assert_eq!(
             s.take_changes(OTHER),

@@ -560,6 +560,10 @@ pub struct Session {
     external_epoch: u64,
     /// What each view has not seen yet, by `ViewId` number.
     unseen: Vec<Dirty>,
+    /// The layer held still whose edits the canvas was told of as their cells alone (`record`):
+    /// once the canvas shows that layer moving again, it must redraw everything, whether or not
+    /// it asked while the layer was held (`take_dirty`).
+    still_narrowed: Option<usize>,
 }
 
 /// The rule of a painting tool: what `brush` writes over a cell under `mask`.
@@ -668,6 +672,7 @@ impl Session {
             motion_revision: fresh_motion_revision(),
             external_epoch: 0,
             unseen: vec![Dirty::All],
+            still_narrowed: None,
         };
         session.fit_box_style();
         session
@@ -1710,8 +1715,21 @@ impl Session {
     }
 
     /// The part of the canvas changed since the canvas last asked: what it must redraw.
+    /// Everything once the layer held still that the canvas was told of cell by cell moves
+    /// again: those cells show elsewhere, and their old places too.
     pub fn take_dirty(&mut self) -> Dirty {
-        self.take_changes(ViewId::CANVAS)
+        let dirty = self.take_changes(ViewId::CANVAS);
+        if self.still_released() {
+            self.still_narrowed = None;
+            return Dirty::All;
+        }
+        dirty
+    }
+
+    /// Whether the canvas was told of edits on a layer held still that it no longer shows still.
+    fn still_released(&self) -> bool {
+        self.still_narrowed
+            .is_some_and(|layer| self.still_layer() != Some(layer))
     }
 
     /// The part of the drawing changed since `view` last asked; everything, the first time.
@@ -1725,7 +1743,7 @@ impl Session {
 
     /// Whether the canvas has pixels to refresh, including transient palette previews.
     pub fn needs_redraw(&self) -> bool {
-        self.unseen[ViewId::CANVAS.0] != Dirty::None
+        self.unseen[ViewId::CANVAS.0] != Dirty::None || self.still_released()
     }
 
     /// Tells every view that `dirty` changed.
@@ -1867,9 +1885,8 @@ impl Session {
         );
         // While the canvas shows the layer without its motion effects, a stroke on it changes
         // only the cells it writes there; the other views show it moving.
-        let still = self
-            .still_layer()
-            .and_then(|layer| crate::op::still_dirty(&self.doc, &op, layer));
+        let still_layer = self.still_layer();
+        let still = still_layer.and_then(|layer| crate::op::still_dirty(&self.doc, &op, layer));
         let motion = !matches!(&op, Op::SetCells { layer, .. } if !self.doc.moves(*layer));
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             if frames && self.history.state_id() != previous {
@@ -1881,6 +1898,7 @@ impl Session {
                     self.changed_with(dirty, previous, motion);
                     if let Some(shown) = shown {
                         self.unseen[ViewId::CANVAS.0] = shown.union(canvas);
+                        self.still_narrowed = still_layer;
                     }
                 }
                 _ => self.changed_with(dirty, previous, motion),
@@ -3471,9 +3489,47 @@ mod tests {
         );
         s.pointer_up(3, 1);
         assert_eq!(s.still_layer(), None);
+        assert!(s.needs_redraw(), "the layer moves again");
+        assert_eq!(
+            s.take_dirty(),
+            Dirty::All,
+            "the release redraws everything once"
+        );
+        assert_eq!(s.take_dirty(), Dirty::None, "and only once");
         // Undone without a gesture, the layer moves again: everything is redrawn.
         s.undo();
         assert_eq!(s.take_dirty(), Dirty::All);
+    }
+
+    #[test]
+    fn a_gesture_held_still_redraws_everything_once_however_it_ends() {
+        use crate::LiveEffect;
+        use crate::effects::Effect;
+        let mut doc = document();
+        doc.add_frame(100);
+        doc.layer_mut(0).unwrap().motion.effects = vec![LiveEffect::new(Effect::Wave)];
+        let mut s = Session::new(doc);
+        type End = fn(&mut Session, i32);
+        let ends: [(&str, End); 3] = [
+            ("released", |s, y| s.pointer_up(3, y)),
+            ("cancelled", |s, _| {
+                s.cancel_pointer_gesture();
+            }),
+            ("another frame", |s, _| {
+                s.set_frame(1);
+            }),
+        ];
+        for (y, (how, end)) in (0..).zip(ends) {
+            s.take_dirty();
+            // Pressed and drawn without the canvas asking in between, as in one frame; each time
+            // on cells still blank.
+            s.pointer_down(2, y);
+            s.pointer_drag(3, y);
+            end(&mut s, y);
+            assert_eq!(s.still_layer(), None, "{how}");
+            assert_eq!(s.take_dirty(), Dirty::All, "{how}: the layer moves again");
+            assert_eq!(s.take_dirty(), Dirty::None, "{how}: once");
+        }
     }
 
     #[test]
