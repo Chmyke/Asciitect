@@ -351,6 +351,56 @@ impl Document {
         shown(&stack, frame, &cel_at, &self.palette, &self.font).map(Arc::new)
     }
 
+    /// For a drawing of frame `frame` alone (`one_frame`): for each layer whose stack or its
+    /// groups' holds a motion effect on, the grid it shows there through its stack and its
+    /// groups' up to the outermost of them that holds one; and which layers' stacks that grid
+    /// holds, to be emptied. Every layer under a group with a motion effect is baked through
+    /// it, so emptying that group's stack takes nothing from a layer not baked. The groups above
+    /// hold colour effects only, which still apply to the baked grid as to any cell.
+    /// WHY: a motion effect depends on more than its settings at the frame (Wave's travelled
+    /// path, Jitter's step, Trails' earlier frames): frozen into a one-frame drawing it would
+    /// show other cells.
+    pub(super) fn baked(&self, frame: usize) -> (Vec<Option<Grid>>, Vec<bool>) {
+        let count = self.layers.len();
+        let (mut grids, mut emptied) = (vec![None; count], vec![false; count]);
+        let moving = |l: usize| {
+            self.layers[l]
+                .motion
+                .effects
+                .iter()
+                .any(|live| live.on && live.effect.moves())
+        };
+        for (layer, baked) in grids.iter_mut().enumerate() {
+            if self.layers[layer].group.is_some() {
+                continue;
+            }
+            // Outermost first: the first holding a motion effect is the outermost one.
+            let chain = self.chain(layer, None);
+            let Some(at) = chain.iter().position(|&l| moving(l)) else {
+                continue;
+            };
+            for &l in &chain[at..] {
+                emptied[l] = true;
+            }
+            let top = self.parent(chain[at]);
+            *baked = match self.moved_below(layer, frame, top) {
+                Some(grid) => Some((*grid).clone()),
+                // Nothing moves at this frame: the colour effects of the same stack.
+                None => {
+                    self.cel(layer, frame)
+                        .map(|cel| match self.effects_below(layer, frame, top) {
+                            Some(chain) => {
+                                let cells = cel.cells().iter().map(|&c| chain.apply(c)).collect();
+                                Grid::from_cells(cel.cols(), cel.rows(), cells)
+                            }
+                            None => cel.clone(),
+                        })
+                }
+            };
+        }
+        (grids, emptied)
+    }
+
     /// The drawing of `placed` at frame `frame` as the composition reads it: its grid moved by
     /// its stack, else its cel. The only way to the cells of a placed layer; they then go through
     /// `Placed::cell_effects`.

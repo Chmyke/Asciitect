@@ -438,15 +438,21 @@ impl Document {
     /// panel shows it. A frame past the last is empty on every layer, as the frames a converted
     /// layer adds are. Nothing of the other frames is copied.
     ///
+    /// A layer moved by a motion effect, its own or its groups', holds instead the grid it shows
+    /// at `frame`, and the stacks baked into it are emptied (`baked`): the drawing shows the
+    /// cells the frame shows.
+    ///
     /// WHY: what the workshop shows of a conversion is one frame of `with_new_layer`; made from
     /// this one frame, it costs one frame, however long the animation is, and is drawn by the
     /// same function as the whole drawing.
     pub fn one_frame(&self, frame: usize) -> Document {
         let layers = self.layers.len();
-        let cels = (0..layers)
-            .map(|layer| {
-                self.cel(layer, frame)
-                    .cloned()
+        let (baked, emptied) = self.baked(frame);
+        let cels = baked
+            .into_iter()
+            .enumerate()
+            .map(|(layer, grid)| {
+                grid.or_else(|| self.cel(layer, frame).cloned())
                     .unwrap_or_else(|| Grid::new(self.cols, self.rows))
             })
             .collect();
@@ -465,10 +471,14 @@ impl Document {
             layers: self
                 .layers
                 .iter()
-                .map(|layer| {
+                .zip(emptied)
+                .map(|(layer, emptied)| {
                     let mut layer = layer.clone();
                     for property in Property::ALL {
                         layer.motion.freeze(property, frame);
+                    }
+                    if emptied {
+                        layer.motion.effects.clear();
                     }
                     for effect in &mut layer.motion.effects {
                         effect.freeze_all(frame);

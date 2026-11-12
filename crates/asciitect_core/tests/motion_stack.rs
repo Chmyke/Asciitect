@@ -427,7 +427,8 @@ fn two_trails_do_not_feed_each_other_in_the_past() {
     let before = shown_builds();
     d.evaluate(11).unwrap();
     let built = shown_builds() - before;
-    assert!((1..=1 + 9 + 9).contains(&built), "{built}");
+    // One now, one for the first Trails (Length 1), eight for the second.
+    assert_eq!(built, 1 + 1 + 8);
 }
 
 #[test]
@@ -445,7 +446,8 @@ fn trails_on_a_group_and_on_its_layer_stay_bounded() {
     let before = shown_builds();
     let flat = d.flatten(11).unwrap();
     let built = shown_builds() - before;
-    assert!((1..=1 + 9 + 9).contains(&built), "{built}");
+    // One now, eight for the layer's Trails, eight for the group's.
+    assert_eq!(built, 1 + 8 + 8);
     let mut stack = d.layers()[0].motion.effects.clone();
     stack.extend(d.layers()[1].motion.effects.clone());
     let expected = naive(&stack, 11, &|f| d.cel(0, f).unwrap().clone(), &d, false);
@@ -613,4 +615,55 @@ fn the_render_follows_resize_and_frame_edits() {
     session.delete_frame();
     assert_eq!(session.doc().frames().len(), 4);
     fresh(session.doc());
+}
+
+#[test]
+fn one_frame_shows_what_the_frame_shows() {
+    // An outer group (Replace glyph) holding: a colour-only layer, a layer with Wave then
+    // Trails, and a group with Scatter then Hue holding two layers.
+    let mut d = doc(10, 5, 4);
+    for _ in 0..5 {
+        d.add_layer("layer");
+    }
+    let depths = [1, 1, 2, 2, 1, 0];
+    for (layer, depth) in depths.into_iter().enumerate() {
+        d.layer_mut(layer).unwrap().depth = depth;
+    }
+    for g in [4, 5] {
+        d.layer_mut(g).unwrap().group = Some(Group { open: true });
+    }
+    d.validate().unwrap();
+    for layer in 0..4 {
+        pattern(&mut d, layer, layer);
+    }
+    for frame in 0..4 {
+        for y in 0..5 {
+            d.cel_mut(1, frame)
+                .unwrap()
+                .set(frame as i32 + 2, y, letter('G', 5));
+        }
+    }
+    put(&mut d, 0, vec![hue(90)]);
+    put(&mut d, 1, vec![wave(2, 4, 100), trails(2)]);
+    let mut s = scatter(0, 3);
+    assert!(s.set(at::scatter::AMOUNT, Some(0), ParamValue::Number(20)));
+    assert!(s.set(at::scatter::AMOUNT, Some(3), ParamValue::Number(100)));
+    put(&mut d, 4, vec![s, hue(200)]);
+    put(&mut d, 5, vec![replace_glyph('A', 'B')]);
+    for frame in 0..4 {
+        assert_eq!(
+            d.one_frame(frame).flatten(0),
+            d.flatten(frame),
+            "frame {frame}"
+        );
+    }
+    for frame in 0..4 {
+        let one = d.one_frame(frame);
+        // The colour-only stacks stay live; the moving ones are baked into the drawing.
+        assert_eq!(one.layers()[0].motion.effects.len(), 1);
+        assert_eq!(one.layers()[5].motion.effects.len(), 1);
+        for layer in [1, 2, 3, 4] {
+            assert!(one.layers()[layer].motion.effects.is_empty(), "{layer}");
+        }
+    }
 }
