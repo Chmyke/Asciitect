@@ -7,7 +7,9 @@ use asciitect_core::{
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::effectblock::{EffectsRead, is_effect_line, needs_format_7, write_effects};
+use crate::effectblock::{
+    EffectsRead, is_effect_line, needs_format_7, needs_format_8, write_effects,
+};
 use crate::fontblock::{FontRead, write_font};
 use crate::motionblock::{MotionRead, is_motion_line, needs_format_6, write_motion};
 use crate::referenceblock::{ReferenceRead, write_reference};
@@ -51,7 +53,9 @@ fn named_like_a_project(path: &Path) -> bool {
 /// may also be of the opacity, and where a group has a `group <open|closed>` line and a layer in
 /// a group a `depth <n>` line after its `layer` line; a drawing with live effects in format 7,
 /// which is format 6 where the `effect` and `param` lines of a layer's stack follow its motion
-/// lines; any other with a mirror axis in
+/// lines; a drawing with a live effect that moves cells (Wave, Jitter, Scatter, Trails) in
+/// format 8, which is format 7 where an older version has no such identifier; any other with a
+/// mirror axis in
 /// format 3, with its `cells` and `mirror` lines; any other with square cells in format 2, with
 /// its `cells` line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
@@ -69,7 +73,13 @@ pub fn write_project(doc: &Document) -> String {
         .layers()
         .iter()
         .any(|layer| needs_format_7(&layer.motion));
-    let format = if effects {
+    let motion_effects = doc
+        .layers()
+        .iter()
+        .any(|layer| needs_format_8(&layer.motion));
+    let format = if motion_effects {
+        8
+    } else if effects {
         7
     } else if fades {
         6
@@ -363,7 +373,7 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", FormatKind::Project, 7)?;
+    let format = header(lines, "asciitect", FormatKind::Project, 8)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -1210,8 +1220,8 @@ mod tests {
     }
 
     #[test]
-    fn format_8_is_refused() {
-        let text = format_3("- -").replace("asciitect 3", "asciitect 8");
+    fn format_9_is_refused() {
+        let text = format_3("- -").replace("asciitect 3", "asciitect 9");
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 1, "{error}");
         assert!(
@@ -1816,9 +1826,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 8"),
+                TINY.replace("asciitect 1", "asciitect 9"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 8)",
+                "this project file needs a newer version of Asciitect (format 9)",
             ),
             // Format 1 has no `cells` line.
             (
@@ -2116,7 +2126,7 @@ mod tests {
         let error = read_project(&text).unwrap_err();
         assert_eq!(
             error.message.to_string(),
-            "this project file needs a newer version of Asciitect (format 7)"
+            "this project file needs a newer version of Asciitect (format 8)"
         );
         assert!(error.line > 1);
     }
@@ -2129,6 +2139,180 @@ mod tests {
         let doc = read_project(&text).unwrap();
         let hue = &doc.layers()[0].motion.effects[0];
         assert_eq!(hue.value_at(1, 0), ParamValue::Number(-100));
+    }
+
+    /// `with_effects` plus the four motion effects: Wave with constants on a layer, Jitter off
+    /// with held keys, Trails, and Scatter on the group.
+    fn with_motion_effects() -> Document {
+        use asciitect_core::LiveEffect;
+        use asciitect_core::effects::{Effect, ParamValue, at};
+        let mut doc = with_effects();
+        let mut wave = LiveEffect::new(Effect::Wave);
+        assert!(wave.set(at::wave::DIRECTION, None, ParamValue::Choice(1)));
+        assert!(wave.set(at::wave::AMPLITUDE, None, ParamValue::Number(5)));
+        assert!(wave.set(at::wave::SPEED, Some(0), ParamValue::Number(-100)));
+        assert!(wave.set(at::wave::SPEED, Some(2), ParamValue::Number(100)));
+        let mut jitter = LiveEffect::new(Effect::Jitter);
+        jitter.on = false;
+        assert!(jitter.set(at::jitter::HOLD, Some(1), ParamValue::Number(7)));
+        assert!(jitter.set(at::jitter::SEED, None, ParamValue::Number(42)));
+        let mut trails = LiveEffect::new(Effect::Trails);
+        assert!(trails.set(at::trails::LENGTH, None, ParamValue::Number(5)));
+        let mut scatter = LiveEffect::new(Effect::Scatter);
+        assert!(scatter.set(at::scatter::AMOUNT, None, ParamValue::Number(80)));
+        assert!(scatter.set(at::scatter::SEED, None, ParamValue::Number(9)));
+        doc.layer_mut(0)
+            .unwrap()
+            .motion
+            .effects
+            .extend([wave, jitter]);
+        doc.layer_mut(1).unwrap().motion.effects.push(trails);
+        doc.layer_mut(2).unwrap().motion.effects.push(scatter);
+        doc.validate().unwrap();
+        doc
+    }
+
+    #[test]
+    fn a_drawing_with_a_motion_effect_round_trips_in_format_8() {
+        let doc = with_motion_effects();
+        let text = write_project(&doc);
+        assert!(
+            text.starts_with(
+                "asciitect 8
+"
+            ),
+            "{text}"
+        );
+        for line in [
+            "effect wave on
+",
+            "param 0 value 1
+",
+            "param 1 value 5
+",
+            "param 3 key 0 -100 linear
+",
+            "effect jitter off
+",
+            "param 2 key 1 7 hold
+",
+            "param 3 value 42
+",
+            "effect trails on
+",
+            "param 0 value 5
+",
+            "param 0 value 35
+effect scatter on
+param 0 value 80
+",
+        ] {
+            assert!(text.contains(line), "{line:?} in {text}");
+        }
+        let read = read_project(&text).unwrap();
+        assert_eq!(read, doc);
+        assert_eq!(write_project(&read), text);
+    }
+
+    #[test]
+    fn one_motion_effect_on_one_layer_is_enough_for_format_8() {
+        use asciitect_core::LiveEffect;
+        use asciitect_core::effects::Effect;
+        // Switched off, and alone on a drawing that is otherwise format 1.
+        let mut doc = tiny();
+        let mut wave = LiveEffect::new(Effect::Wave);
+        wave.on = false;
+        doc.layer_mut(0).unwrap().motion.effects.push(wave);
+        let text = write_project(&doc);
+        assert!(
+            text.starts_with(
+                "asciitect 8
+"
+            ),
+            "{text}"
+        );
+        assert_eq!(read_project(&text).unwrap(), doc);
+    }
+
+    #[test]
+    fn a_drawing_without_a_motion_effect_keeps_its_format() {
+        // Colour effects only: still 7, and the golden files stay what they were.
+        let text = write_project(&with_effects());
+        assert!(
+            text.starts_with(
+                "asciitect 7
+"
+            ),
+            "{text}"
+        );
+        let mut doc = with_motion_effects();
+        for layer in 0..3 {
+            doc.layer_mut(layer)
+                .unwrap()
+                .motion
+                .effects
+                .retain(|live| !live.effect.moves());
+        }
+        assert!(write_project(&doc).starts_with(
+            "asciitect 7
+"
+        ));
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        for (name, format) in [("block.asciitect", 5), ("motion.asciitect", 5)] {
+            let text = std::fs::read_to_string(golden.join(name)).unwrap();
+            assert!(
+                text.starts_with(&format!(
+                    "asciitect {format}
+"
+                )),
+                "{name}"
+            );
+            assert_eq!(write_project(&read_project(&text).unwrap()), text);
+        }
+    }
+
+    #[test]
+    fn formats_1_to_7_still_open() {
+        // A format 7 file that holds a motion effect (made by hand) is read, not refused.
+        let text = write_project(&with_motion_effects()).replacen("asciitect 8", "asciitect 7", 1);
+        let doc = read_project(&text).unwrap();
+        assert_eq!(doc, with_motion_effects());
+        let colour = write_project(&with_effects());
+        assert!(read_project(&colour).is_ok());
+        for text in [
+            TINY.to_owned(),
+            format_2("square"),
+            format_3("1 -"),
+            format_4().0,
+        ] {
+            assert!(read_project(&text).is_ok());
+        }
+    }
+
+    #[test]
+    fn format_9_and_an_unknown_effect_are_refused_as_newer() {
+        let text = write_project(&with_motion_effects());
+        let error = read_project(&text.replacen("asciitect 8", "asciitect 9", 1)).unwrap_err();
+        assert_eq!(
+            error.message.to_string(),
+            "this project file needs a newer version of Asciitect (format 9)"
+        );
+        assert_eq!(error.line, 1);
+        let error = read_project(&text.replace("effect wave on", "effect ripple on")).unwrap_err();
+        assert_eq!(
+            error.message.to_string(),
+            "this project file needs a newer version of Asciitect (format 8)"
+        );
+    }
+
+    #[test]
+    fn a_motion_value_out_of_bounds_is_brought_within() {
+        use asciitect_core::effects::ParamValue;
+        let text =
+            write_project(&with_motion_effects()).replace("param 1 value 5", "param 1 value 99");
+        let doc = read_project(&text).unwrap();
+        let wave = &doc.layers()[0].motion.effects[2];
+        assert_eq!(wave.value_at(1, 0), ParamValue::Number(16));
     }
 
     #[test]

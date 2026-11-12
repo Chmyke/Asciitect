@@ -1,4 +1,4 @@
-//! ROLE: The `effect` and `param` lines that follow the motion lines of a layer in a format 7
+//! ROLE: The `effect` and `param` lines that follow the motion lines of a layer in a format 7 or 8
 //! project file: its stack of live effects, top first, each by its stable identifier, on or off,
 //! and each setting as a constant and keys (R5b).
 //! INVARIANTS: An empty stack writes no line at all, so a file without effects is the same bytes
@@ -54,6 +54,12 @@ pub(crate) fn write_effects(out: &mut String, effects: &[LiveEffect]) {
 /// Whether `motion` needs format 7: a stack of live effects.
 pub(crate) fn needs_format_7(motion: &Motion) -> bool {
     !motion.effects.is_empty()
+}
+
+/// Whether `motion` needs format 8: a live effect that moves cells, switched on or off. An older
+/// version does not know its identifier and says it needs a newer one.
+pub(crate) fn needs_format_8(motion: &Motion) -> bool {
+    motion.effects.iter().any(|live| live.effect.moves())
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -192,7 +198,7 @@ impl EffectsRead {
         let effect = Effect::from_id(id).ok_or_else(|| {
             lines.error(ErrorText::FileNeedsNewer {
                 kind: FormatKind::Project,
-                version: 7,
+                version: 8,
             })
         })?;
         if self.effects.len() >= MAX_EFFECTS {
