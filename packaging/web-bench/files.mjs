@@ -481,8 +481,6 @@ export async function fileScenarios(kit) {
     await sleep(500);
     page.path = (name) => join(folder, name);
     /** The path of the file the browser finished downloading under `name`, or null after `ms`. */
-    // The browser reports a download complete a moment before the file can be opened (it was refused
-    // with EPERM at times, 2026-11-12): the file is only handed over once it opens.
     page.download = async (name, ms = 8000) => {
       for (const t0 = Date.now(); Date.now() - t0 < ms;) {
         // Edge says "completed" a moment before it (or the virus scanner) lets go of the file:
