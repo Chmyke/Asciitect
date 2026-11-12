@@ -210,15 +210,8 @@ impl Surface {
         let dirty = editor.session.take_dirty();
         self.floating.sync(&mut editor.session);
         let still = editor.session.still_layer();
-        // The onion skin shows the other frames as they play: never still. While a gesture holds
-        // a moving layer still, it waits for the release to catch up with the changes in one go:
-        // a stroke there changes every frame its Trails reach.
-        let onion_changes = (self.onion.is_some()
-            && (still.is_none() || self.onion_texture.is_none()))
-        .then(|| editor.session.take_changes(ONION_VIEW));
         let shape = editor.shown_shape();
-        let doc = editor.session.doc();
-        let shown = display(doc, shape, max_side);
+        let shown = display(editor.session.doc(), shape, max_side);
         let options = canvas_texture(editor.view.zoom, shown.step);
         let filled = Filled {
             display: shown,
@@ -228,6 +221,23 @@ impl Surface {
             only: editor.session.solo(),
             still,
         };
+        // The onion skin shows the other frames as they play: never still. While a gesture holds
+        // a moving layer still, it waits for the release to catch up with its changes in one go
+        // (a stroke there changes every frame its Trails reach), unless it must be filled again
+        // anyway: another span, another layer in solo, another look.
+        let onion_filled = Filled {
+            still: None,
+            ..filled
+        };
+        let onion_changes = self
+            .onion
+            .filter(|&span| {
+                still.is_none()
+                    || self.onion_texture.is_none()
+                    || self.onion_shown != Some((onion_filled, span))
+            })
+            .map(|_| editor.session.take_changes(ONION_VIEW));
+        let doc = editor.session.doc();
         // A first texture, or a canvas shown at another size, in other cells or with other
         // filters, needs the whole image: the graphics card takes the filters from an upload.
         let dirty = if self.texture.is_none() || self.shown != Some(filled) {
@@ -249,11 +259,7 @@ impl Surface {
         );
         match (self.onion, onion_changes) {
             (Some(span), Some(changes)) => {
-                let onion = Filled {
-                    still: None,
-                    ..filled
-                };
-                self.sync_onion(ctx, doc, frame, (onion, span), changes, cache);
+                self.sync_onion(ctx, doc, frame, (onion_filled, span), changes, cache);
             }
             (Some(_), None) => {}
             (None, _) => self.onion_texture = None,
@@ -1687,5 +1693,46 @@ mod tests {
         editor.session.pointer_drag(4, 3);
         editor.session.cancel_pointer_gesture();
         check(&mut surface, &mut editor, "a stroke cancelled");
+    }
+
+    #[test]
+    fn the_onion_skin_follows_its_span_and_solo_while_a_gesture_holds_a_layer_still() {
+        use crate::animation::{OnionSpan, onion_image};
+        let ctx = egui::Context::default();
+        let mut editor = moving_editor();
+        let mut surface = Surface {
+            onion: Some(OnionSpan {
+                before: 2,
+                after: 2,
+            }),
+            ..Surface::default()
+        };
+        let mut screens = std::collections::HashMap::new();
+        let mut check = |surface: &mut Surface, editor: &mut Editor, what: &str| {
+            surface.sync(&ctx, editor);
+            take_each(&ctx, &mut screens);
+            let doc = editor.session.doc();
+            let (frame, shape) = (editor.session.frame(), editor.shown_shape());
+            let span = surface.onion.unwrap();
+            let fresh = onion_image(doc, frame, shape, 1, span, editor.session.solo()).unwrap();
+            let id = surface.onion_texture.as_ref().unwrap().id();
+            assert!(screens[&id].pixels == color_image(&fresh).pixels, "{what}");
+        };
+        editor.session.set_frame(6);
+        editor.session.set_layer(1);
+        check(&mut surface, &mut editor, "before");
+        // A press with the pencil holds the layer still until its release.
+        editor.session.pointer_down(2, 2);
+        assert_eq!(editor.session.still_layer(), Some(1));
+        surface.onion = Some(OnionSpan {
+            before: 1,
+            after: 3,
+        });
+        check(&mut surface, &mut editor, "another span during the hold");
+        editor.session.toggle_solo(1);
+        assert_eq!(editor.session.still_layer(), Some(1), "still held");
+        check(&mut surface, &mut editor, "a layer in solo during the hold");
+        editor.session.pointer_up(2, 2);
+        check(&mut surface, &mut editor, "release");
     }
 }
