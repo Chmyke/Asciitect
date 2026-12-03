@@ -110,8 +110,8 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    texte, où la police est la matière » (image par image, glyphes retouchés en direct, GIF
    exact, bureau sans compte). Démo phare : retoucher un glyphe pendant qu'une animation
    tourne. La conversion vidéo (8c) **reste dans la v1**. Communication : **ne pas nommer
-   Ascii-Motion** (ni post, ni site) ; ne jamais annoncer ce qui n'est pas livré (Mac, Linux
-   non publié, vidéo avant son lot).
+   Ascii-Motion** (ni post, ni site) ; ne jamais annoncer ce qui n'est pas livré (Mac, vidéo
+   avant son lot). Linux est publié depuis la 0.1.24 (2026-12-03), archives x86-64 et ARM64.
 
 10. À faire, 2026-10-17 :
    **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
