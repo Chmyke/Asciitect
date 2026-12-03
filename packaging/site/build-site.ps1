@@ -7,11 +7,14 @@
 # local tag v<version>, set at the end of the first successful run, records what a number holds;
 # "git tag -d v<version>" frees a number that was built but never deployed.
 # It builds the installer (build-installer.ps1 refuses unless "verify.ps1 -Installer" approved
-# the release program on this very commit, HEAD), the browser folder, the films, the artwork
-# and a capture of the online application (capture-online.mjs, in Edge).
+# the release program on this very commit, HEAD), the two Linux archives (build-linux.ps1, whose
+# archives are reproducible: the same commit gives the bytes "verify.ps1 -Installer" installed on
+# the Pi), the browser folder, the films, the artwork and a capture of the online application
+# (capture-online.mjs, in Edge).
 # Then, under <Site>/asciitect/:
-#   downloads/  Asciitect-Setup-<version>.exe and SHA256.txt (copied byte for byte; any older
-#               Asciitect-Setup-*.exe is removed)
+#   downloads/  Asciitect-Setup-<version>.exe, asciitect-<version>-linux-<x86_64|arm64>.tar.gz
+#               (copied byte for byte; any older installer or archive is removed) and SHA256.txt,
+#               which lists the three
 #   app/        a mirror of packaging/out/web (extra files removed)
 #   assets/     the films, the artwork and online.png (the online application, filmed in Edge)
 # and stamps <Site>/asciitect/index.html (version, size, hash, download link) with stamp.mjs.
@@ -77,6 +80,7 @@ try {
     }
 
     Invoke-Step 'Installer' (Join-Path $root 'packaging/build-installer.ps1')
+    Invoke-Step 'Linux archives' (Join-Path $root 'packaging/build-linux.ps1')
     Invoke-Step 'Browser folder' (Join-Path $root 'packaging/build-web.ps1')
     $films = Join-Path $work 'films'
     $art = Join-Path $work 'art'
@@ -98,14 +102,32 @@ try {
     $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
     if ($listed -ne "$actual  $installerName") { throw "SHA256.txt does not match $installerName." }
 
+    # The two Linux archives of this version, each one vouched for by build-linux.ps1's SHA256.txt.
+    $linuxOut = Join-Path $out 'linux'
+    $linuxSums = [IO.File]::ReadAllText((Join-Path $linuxOut 'SHA256.txt')).Trim()
+    $archives = foreach ($arch in 'x86_64', 'arm64') {
+        $name = "asciitect-$version-linux-$arch.tar.gz"
+        $archive = Join-Path $linuxOut $name
+        if (-not (Test-Path -LiteralPath $archive)) { throw "Missing $archive after the build." }
+        $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower()
+        if (($linuxSums -split "`n" | ForEach-Object { $_.Trim() }) -notcontains "$hash  $name") {
+            throw "packaging/out/linux/SHA256.txt does not match $name."
+        }
+        $archive
+    }
+    # One SHA256.txt for the three downloads: the installer's line, then the archives'.
+    $allSums = "$listed`n$linuxSums`n"
+
     # Everything is checked: from here on, the copies.
     $target = Join-Path $Site 'asciitect'
     foreach ($folder in 'downloads', 'app', 'assets') { [void](New-Item -ItemType Directory -Force (Join-Path $target $folder)) }
 
     $downloads = Join-Path $target 'downloads'
     Get-ChildItem -LiteralPath $downloads -Filter 'Asciitect-Setup-*.exe' | Remove-Item -Force
+    Get-ChildItem -LiteralPath $downloads -Filter 'asciitect-*-linux-*.tar.gz' | Remove-Item -Force
     Copy-Item -LiteralPath $installer -Destination $downloads
-    Copy-Item -LiteralPath $sums -Destination $downloads -Force
+    foreach ($archive in $archives) { Copy-Item -LiteralPath $archive -Destination $downloads }
+    [IO.File]::WriteAllText((Join-Path $downloads 'SHA256.txt'), $allSums, (New-Object Text.UTF8Encoding($false)))
 
     $app = Join-Path $target 'app'
     Get-ChildItem -LiteralPath $app -Force | Remove-Item -Recurse -Force
@@ -122,7 +144,8 @@ try {
         node (Join-Path $PSScriptRoot 'gallery-page.mjs') $page
         if ($LASTEXITCODE -ne 0) { throw "gallery-page.mjs failed (exit code $LASTEXITCODE)." }
         Write-Output '== Stamp'
-        node (Join-Path $PSScriptRoot 'stamp.mjs') $page (Join-Path $downloads $installerName) (Join-Path $downloads 'SHA256.txt')
+        $sitedArchives = foreach ($archive in $archives) { Join-Path $downloads (Split-Path -Leaf $archive) }
+        node (Join-Path $PSScriptRoot 'stamp.mjs') $page (Join-Path $downloads $installerName) (Join-Path $downloads 'SHA256.txt') @sitedArchives
         if ($LASTEXITCODE -ne 0) { throw "stamp.mjs failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Output "No $page yet: files copied, stamping skipped. Run this command again once the page exists."

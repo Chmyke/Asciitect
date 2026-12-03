@@ -1,10 +1,14 @@
 // Writes the facts of a release into the showcase page, from the installer itself.
 //
-//   node stamp.mjs <index.html> <Asciitect-Setup-<version>.exe> <SHA256.txt>
+//   node stamp.mjs <index.html> <Asciitect-Setup-<version>.exe> <SHA256.txt> [<linux archive>...]
 //
 // The page marks what changes with data-release:
 //   version  text: the version number          size  text: the installer size, "4.8 MB"
 //   sha256   text: the hash, lowercase         installer  on an <a>: href of the download
+//   linux-x86_64, linux-arm64  on an <a>: href of asciitect-<version>-linux-<arch>.tar.gz
+//   linux-size  text: the archive sizes, "4.2–4.4 MB" (one figure when both round alike)
+// The Linux archives come both or not at all, of the installer's version and listed in the same
+// SHA256.txt; a page that offers them refuses a run without them, so no link goes stale.
 // Only those texts and that href are rewritten, byte for byte elsewhere (line endings, BOM).
 // Running it twice gives the same file.
 // Exit code 0 done; 2 the installer, its name and SHA256.txt disagree (the page is not touched);
@@ -60,35 +64,76 @@ function setText(html, kind, value) {
   return out;
 }
 
-/** Rewrites the href of every <a data-release="installer">. */
-function setHref(html, value) {
+const LINUX_ARCHES = ['x86_64', 'arm64'];
+
+/** Facts from the two Linux archives: the href of each architecture and the sizes shown. */
+export function readLinux(archivePaths, sumsPath, version) {
+  const sums = fs.readFileSync(sumsPath, 'utf8');
+  const hrefs = {};
+  const megabytes = [];
+  for (const archivePath of archivePaths) {
+    const name = path.basename(archivePath);
+    const match = /^asciitect-(.+)-linux-(x86_64|arm64)\.tar\.gz$/.exec(name);
+    if (!match) throw new Refusal(`${name} is not named asciitect-<version>-linux-<x86_64|arm64>.tar.gz.`, 2);
+    if (match[1] !== version) throw new Refusal(`${name} is not version ${version}, the installer's.`, 2);
+    if (hrefs[match[2]]) throw new Refusal(`Two archives for ${match[2]}.`, 2);
+    const bytes = fs.readFileSync(archivePath);
+    const hash = listedHash(sums, name);
+    const actual = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (actual !== hash) throw new Refusal(`SHA256 of ${name} is ${actual}, SHA256.txt says ${hash}.`, 2);
+    hrefs[match[2]] = `downloads/${name}`;
+    megabytes.push(bytes.length / 1e6);
+  }
+  for (const arch of LINUX_ARCHES) {
+    if (!hrefs[arch]) throw new Refusal(`No Linux archive for ${arch}: pass both or none.`, 2);
+  }
+  const [low, high] = [Math.min(...megabytes), Math.max(...megabytes)].map((n) => n.toFixed(1));
+  return { hrefs, size: low === high ? `${low} MB` : `${low}–${high} MB` };
+}
+
+/** Rewrites the href of every <a data-release="<kind>">. */
+function setHref(html, kind, value) {
   let found = 0;
-  const out = html.replace(/<a\b[^>]*\sdata-release="installer"[^>]*>/g, (tag) => {
+  const pattern = new RegExp(String.raw`<a\b[^>]*\sdata-release="${kind}"[^>]*>`, 'g');
+  const out = html.replace(pattern, (tag) => {
     found += 1;
-    if (!/\shref="[^"]*"/.test(tag)) throw new Refusal('The data-release="installer" link has no href="".', 3);
+    if (!/\shref="[^"]*"/.test(tag)) throw new Refusal(`The data-release="${kind}" link has no href="".`, 3);
     return tag.replace(/(\shref=")[^"]*(")/, (_m, a, b) => a + value + b);
   });
-  if (found === 0) throw new Refusal('The page has no <a data-release="installer">.', 3);
+  if (found === 0) throw new Refusal(`The page has no <a data-release="${kind}">.`, 3);
   return out;
 }
 
-export function stamp(html, release) {
+export function stamp(html, release, linux = null) {
   let page = setText(html, 'version', release.version);
   page = setText(page, 'size', release.size);
   page = setText(page, 'sha256', release.sha256);
-  return setHref(page, release.href);
+  page = setHref(page, 'installer', release.href);
+  if (!linux) {
+    if (/\sdata-release="linux-/.test(page)) {
+      throw new Refusal('The page offers the Linux archives: pass them too, or its links would go stale.', 3);
+    }
+    return page;
+  }
+  for (const arch of LINUX_ARCHES) page = setHref(page, `linux-${arch}`, linux.hrefs[arch]);
+  return setText(page, 'linux-size', linux.size);
 }
 
 function main(argv) {
-  const [pagePath, exePath, sumsPath] = argv;
+  const [pagePath, exePath, sumsPath, ...archives] = argv;
   if (!pagePath || !exePath || !sumsPath) {
-    throw new Refusal('Usage: node stamp.mjs <index.html> <Asciitect-Setup-<version>.exe> <SHA256.txt>', 1);
+    throw new Refusal(
+      'Usage: node stamp.mjs <index.html> <Asciitect-Setup-<version>.exe> <SHA256.txt> [<linux archive>...]',
+      1,
+    );
   }
   const release = readRelease(exePath, sumsPath);
+  const linux = archives.length > 0 ? readLinux(archives, sumsPath, release.version) : null;
   const before = fs.readFileSync(pagePath, 'utf8');
-  const after = stamp(before, release);
+  const after = stamp(before, release, linux);
   if (after !== before) fs.writeFileSync(pagePath, after, 'utf8');
-  console.log(`Stamped ${pagePath}: ${release.version}, ${release.size}, ${release.sha256.slice(0, 12)}...`);
+  const linuxNote = linux ? `, Linux ${linux.size}` : '';
+  console.log(`Stamped ${pagePath}: ${release.version}, ${release.size}, ${release.sha256.slice(0, 12)}...${linuxNote}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
